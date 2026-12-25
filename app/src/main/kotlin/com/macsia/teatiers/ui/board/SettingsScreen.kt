@@ -5,6 +5,7 @@ import android.os.Build
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,16 +20,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -51,21 +55,26 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.os.LocaleListCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.macsia.teatiers.BuildConfig
 import com.macsia.teatiers.R
+import com.macsia.teatiers.data.backup.BackupSettings
 import com.macsia.teatiers.domain.model.ThemeMode
 import com.macsia.teatiers.viewmodel.AppLanguage
 import com.macsia.teatiers.viewmodel.AppUpdateViewModel
-import com.macsia.teatiers.viewmodel.DiagnosticsViewModel
 import com.macsia.teatiers.viewmodel.BackupEvent
 import com.macsia.teatiers.viewmodel.BackupViewModel
+import com.macsia.teatiers.viewmodel.DiagnosticsViewModel
 import com.macsia.teatiers.viewmodel.SettingsViewModel
 import com.macsia.teatiers.viewmodel.UpdateUiState
 import com.macsia.teatiers.viewmodel.appLanguageOf
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.delay
 
 /**
@@ -87,6 +96,7 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val photoUsage by viewModel.photoUsage.collectAsStateWithLifecycle()
     val backupBusy by backupViewModel.busy.collectAsStateWithLifecycle()
+    val copySettings by backupViewModel.settings.collectAsStateWithLifecycle(BackupSettings())
     val safetyBackupAvailable by backupViewModel.safetyBackupAvailable.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     // True once the user taps "Check for updates", so an Idle result reads as "up to date" (not blank).
@@ -198,6 +208,15 @@ fun SettingsScreen(
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
+
+            if (BuildConfig.BACKUP_BASE_URL.isNotEmpty()) CopySettings(
+                state = copySettings,
+                activate = backupViewModel::activate,
+                disconnect = backupViewModel::disconnect,
+                toggle = backupViewModel::toggleAuto,
+                save = backupViewModel::saveNow,
+                restore = backupViewModel::restoreServer,
+            )
 
             SettingsSection(title = stringResource(R.string.settings_data_section)) {
                 // Informational storage snapshot (R4-PWR-3): makes app-private photo growth visible so
@@ -623,4 +642,86 @@ private fun SwitchRow(
         Spacer(Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = null)
     }
+}
+
+@Composable
+private fun CopySettings(
+    state: BackupSettings,
+    activate: (String) -> Unit,
+    disconnect: () -> Unit,
+    toggle: (Boolean) -> Unit,
+    save: () -> Unit,
+    restore: () -> Unit,
+) {
+    var dialog by remember { mutableStateOf<BackupDialog?>(null) }
+    val host = remember { java.net.URI(BuildConfig.BACKUP_BASE_URL).host.orEmpty() }
+    SettingsSection(title = stringResource(R.string.backup_automatic)) {
+        if (!state.connected) {
+            ActionRow(stringResource(R.string.backup_server), host) { dialog = BackupDialog.CONNECT }
+        }
+        if (state.connected) {
+            Text(host, style = MaterialTheme.typography.titleSmall)
+            Text(copyStatus(state.remoteTime, state.remoteError), style = MaterialTheme.typography.bodySmall)
+            ActionRow(stringResource(R.string.backup_rest_remote), null) { dialog = BackupDialog.RESTORE }
+            TextButton(onClick = { dialog = BackupDialog.DISCONNECT }) {
+                Text(stringResource(R.string.backup_disconnect))
+            }
+        }
+        if (state.connected) {
+            SwitchRow(stringResource(R.string.backup_schedule), stringResource(R.string.backup_schedule_hint),
+                state.automatic, toggle)
+            Button(onClick = save, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.backup_save_now)) }
+        }
+    }
+    val action = dialog ?: return
+    // Do not save an activation secret in Android's saved-instance state.
+    var code by remember(action) { mutableStateOf("") }
+    val clean = code.trim().replace("-", "").uppercase()
+    AlertDialog(
+        onDismissRequest = { dialog = null },
+        title = { Text(stringResource(action.title)) },
+        text = {
+            Column {
+                Text(stringResource(action.message, host))
+                if (action == BackupDialog.CONNECT) {
+                    OutlinedTextField(
+                        value = code, onValueChange = { code = it.take(40) },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.backup_code)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = action != BackupDialog.CONNECT || clean.matches(Regex("[A-Z2-7]{32}")),
+                onClick = {
+                    dialog = null
+                    when (action) {
+                        BackupDialog.CONNECT -> activate(clean)
+                        BackupDialog.DISCONNECT -> disconnect()
+                        BackupDialog.RESTORE -> restore()
+                    }
+                },
+            ) { Text(stringResource(action.confirm)) }
+        },
+        dismissButton = {
+            TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.backup_cancel_action)) }
+        },
+    )
+}
+
+private enum class BackupDialog(@StringRes val title: Int, @StringRes val message: Int, @StringRes val confirm: Int) {
+    CONNECT(R.string.backup_server_title, R.string.backup_server_consent, R.string.backup_connect),
+    DISCONNECT(R.string.backup_disconnect, R.string.backup_disconnect_hint, R.string.backup_disconnect),
+    RESTORE(R.string.backup_rest_title, R.string.backup_import_confirm_message, R.string.backup_import_confirm_action),
+}
+
+@Composable
+private fun copyStatus(time: Long?, failed: Boolean): String {
+    val last = if (time == null) stringResource(R.string.backup_status_never)
+    else stringResource(R.string.backup_status_done, DateFormat.getDateTimeInstance().format(Date(time)))
+    return if (failed) stringResource(R.string.backup_status_failed, last) else last
 }

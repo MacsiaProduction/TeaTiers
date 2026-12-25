@@ -115,6 +115,40 @@ class BackupManagerTest {
     }
 
     @Test
+    fun `automatic snapshot refuses missing photos and removes the temporary ZIP`() = runTest {
+        val dao = mockk<TeaDao>()
+        coEvery { dao.exportSnapshot() } returns snapshot()
+        val (manager, _) = managerReading(archiveBytes(), dao, FakePhotoStore())
+        var sent = false
+        val result = runCatching { manager.withSnapshot { _, _ -> sent = true } }
+        assertTrue(result.isFailure)
+        assertFalse(sent)
+        assertTrue(cacheDir.listFiles().orEmpty().none { it.name.startsWith("snapshot-") })
+    }
+
+    @Test
+    fun `automatic ZIP restores notes and photo bytes with the regular importer`() = runTest {
+        val dao = mockk<TeaDao>(relaxed = true)
+        val photo = cacheDir.resolve("fixture.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val original = snapshot()
+        coEvery { dao.exportSnapshot() } returns original.copy(
+            photos = listOf(original.photos.first().copy(uri = photo.absolutePath)),
+        )
+        val (manager, _) = managerReading(archiveBytes(), dao, FakePhotoStore())
+        val bytes = manager.withSnapshot { file, count ->
+            assertEquals(1, count)
+            file.readBytes()
+        }
+        val (reader, uri) = managerReading(bytes, dao, FakePhotoStore())
+        assertTrue(reader.importFrom(uri) is BackupResult.Imported)
+        val written = slot<SeedEntities>()
+        coVerify(exactly = 1) { dao.replaceAll(capture(written)) }
+        assertEquals(original.teas, written.captured.teas)
+        assertEquals(1, written.captured.photos.size)
+        assertTrue(cacheDir.listFiles().orEmpty().none { it.name.startsWith("snapshot-") })
+    }
+
+    @Test
     fun `import restores the db and sweeps the orphaned old photo corpus`() = runTest {
         val dao = mockk<TeaDao>(relaxed = true)
         // Pre-seed a file the prior corpus owned; the import must sweep it.

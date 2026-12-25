@@ -1,0 +1,9 @@
+# Import first inside the authenticated client's existing HTTPS route,
+# before its smaller OCR request limit. This fragment opens no listener.
+@deviceBackups path /api/v1/backups/activate /api/v1/backups/latest /api/v1/backups/device
+handle @deviceBackups {
+    request_body {
+        max_size 200MiB
+    }
+    reverse_proxy 127.0.0.1:18113
+}

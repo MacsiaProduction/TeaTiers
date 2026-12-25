@@ -9,6 +9,8 @@ import com.macsia.teatiers.data.db.TeaDao
 import com.macsia.teatiers.data.photos.PhotoStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.EOFException
@@ -48,7 +50,7 @@ private const val SAFETY_FILE = "pre-import.zip"
  * out, the zip-bomb guard (AND-P2-4). Compressed-pre-check < decompressed-cap is correct — a small archive
  * can still inflate past the decompressed ceiling and is caught there.
  */
-private const val MAX_ARCHIVE_BYTES = 200L * 1024 * 1024
+internal const val MAX_ARCHIVE_BYTES = 200L * 1024 * 1024
 
 /** Outcome of an export/import, mapped to a user message by the ViewModel. */
 sealed interface BackupResult {
@@ -89,6 +91,22 @@ class BackupManager @Inject constructor(
     private val dao: TeaDao,
     private val photoStore: PhotoStore,
 ) {
+    // A background snapshot must finish reading photos before a restore can reconcile them.
+    private val snapshotLock = Mutex()
+
+    internal suspend fun <T> withSnapshot(consume: suspend (File, Int) -> T): T = withContext(Dispatchers.IO) {
+        val file = File.createTempFile("snapshot-", ".zip", context.cacheDir)
+        try {
+            val count = snapshotLock.withLock {
+                file.outputStream().use { writeArchive(it, strict = true) }
+            }
+            if (file.length() > MAX_ARCHIVE_BYTES) throw BackupArchive.TooLargeException("ZIP size")
+            consume(file, count)
+        } finally {
+            file.delete()
+        }
+    }
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -137,7 +155,7 @@ class BackupManager @Inject constructor(
         if (declaredSize != null && declaredSize > MAX_ARCHIVE_BYTES) {
             return@withContext BackupResult.TooLarge
         }
-        runImport(protect = true) { context.contentResolver.openInputStream(uri) }
+        snapshotLock.withLock { runImport(protect = true) { context.contentResolver.openInputStream(uri) } }
     }
 
     /** True when an auto safety-backup is on hand to undo the last restore (drives the Settings entry). */
@@ -151,7 +169,7 @@ class BackupManager @Inject constructor(
     suspend fun restoreSafetyBackup(): BackupResult = withContext(Dispatchers.IO) {
         val file = safetyBackupFile
         if (!file.exists()) return@withContext BackupResult.InvalidFile
-        val result = runImport(protect = false) { file.inputStream() }
+        val result = snapshotLock.withLock { runImport(protect = false) { file.inputStream() } }
         // One-shot undo: once the snapshot is reinstated, drop it. Leaving it on disk would keep the
         // "undo last restore" entry live, and a second tap would re-restore this now-stale snapshot
         // over anything the user added since — silent data loss (finding #1).
@@ -298,7 +316,7 @@ class BackupManager @Inject constructor(
     }
 
     /** Serializes the current DB + bundles photo files into [out]; returns the exported tea count. */
-    private suspend fun writeArchive(out: OutputStream): Int {
+    private suspend fun writeArchive(out: OutputStream, strict: Boolean = false): Int {
         val snapshot = dao.exportSnapshot()
         // Drop file-backed photos whose file is GONE (gallery cleanup, an orphaned path, a crash
         // between copy-in and row-insert) BEFORE building the bundle, so the JSON declares exactly the
@@ -309,12 +327,24 @@ class BackupManager @Inject constructor(
             photos = snapshot.photos.filter { !it.uri.startsWith("/") || File(it.uri).exists() },
         )
         val bundle = exportable.toBundle(System.currentTimeMillis(), BuildConfig.VERSION_NAME)
+        val encoded = json.encodeToString(bundle)
+        if (strict) {
+            check(snapshot.photos.size == exportable.photos.size) { "Missing photo" }
+            val local = exportable.photos.filter { it.uri.startsWith("/") }
+            val sizes = local.map { File(it.uri).length() }
+            check(sizes.none { it == 0L }) { "Empty photo" }
+            val limits = BackupArchive.Limits()
+            val bytes = encoded.toByteArray().size
+            if (bytes > limits.maxJsonBytes || local.size > limits.maxPhotoCount ||
+                sizes.any { it > limits.maxPhotoBytes } || bytes + sizes.sum() > limits.maxTotalBytes
+            ) throw BackupArchive.TooLargeException("Snapshot exceeds import limits")
+        }
         // Stream each photo file straight into the zip (review P1-5) — never read the whole corpus
         // into memory, so a large collection can't OOM the export.
         val photos = exportable.photos
             .filter { it.uri.startsWith("/") }
             .map { photo -> BackupArchive.PhotoSource(photo.bundledFileName()) { File(photo.uri).inputStream() } }
-        BackupArchive.write(out, json.encodeToString(bundle), photos)
+        BackupArchive.write(out, encoded, photos)
         return exportable.teas.size
     }
 

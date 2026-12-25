@@ -5,10 +5,17 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.macsia.teatiers.R
+import com.macsia.teatiers.data.backup.AccessDenied
+import com.macsia.teatiers.data.backup.BackupArchive
 import com.macsia.teatiers.data.backup.BackupManager
 import com.macsia.teatiers.data.backup.BackupResult
+import com.macsia.teatiers.data.backup.EmptyCollection
+import com.macsia.teatiers.data.backup.MissingBackup
+import com.macsia.teatiers.data.backup.ScheduledBackups
 import com.macsia.teatiers.data.repository.TeaEnrichmentManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,7 +23,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 /**
  * Drives export/import (decisions.md #26). The screen owns the SAF launchers and passes the picked
@@ -32,7 +38,56 @@ sealed interface BackupEvent {
 class BackupViewModel @Inject constructor(
     private val backupManager: BackupManager,
     private val enrichmentManager: TeaEnrichmentManager,
+    private val scheduled: ScheduledBackups,
 ) : ViewModel() {
+
+    val settings get() = scheduled.settings
+
+    fun toggleAuto(enabled: Boolean) = operation {
+        scheduled.setAutomatic(enabled)
+        if (enabled) R.string.backup_auto_on else R.string.backup_auto_off
+    }
+
+    fun activate(code: String) = operation {
+        scheduled.activate(code)
+        R.string.backup_connected
+    }
+
+    fun disconnect() = operation {
+        scheduled.disconnect()
+        R.string.backup_disconnected
+    }
+
+    fun saveNow() = operation {
+        scheduled.save(background = false)
+        R.string.backup_export_done
+    }
+
+    fun restoreServer() = operation {
+        val result = scheduled.restore()
+        _safetyBackupAvailable.value = backupManager.hasSafetyBackup()
+        resumeEnrichmentAfter(result)
+        result.messageRes(BackupOp.IMPORT)
+    }
+
+    private fun operation(block: suspend () -> Int) = guardedBusy {
+        val message = try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: AccessDenied) {
+            R.string.backup_access_denied
+        } catch (_: MissingBackup) {
+            R.string.backup_none_remote
+        } catch (_: EmptyCollection) {
+            R.string.backup_empty_collection
+        } catch (_: BackupArchive.TooLargeException) {
+            R.string.backup_too_large
+        } catch (_: Exception) {
+            R.string.backup_operation_failed
+        }
+        channel.trySend(BackupEvent.Message(message))
+    }
 
     private val channel = Channel<BackupEvent>(capacity = 4)
     val events: Flow<BackupEvent> = channel.receiveAsFlow()

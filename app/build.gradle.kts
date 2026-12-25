@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     // AGP 9 has built-in Kotlin, so the kotlin-android plugin is intentionally absent; the
     // Compose compiler plugin below pins the built-in Kotlin version to our catalog's 2.4.0.
@@ -25,8 +27,8 @@ android {
         applicationId = "com.macsia.teatiers"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Override the legacy endpoint with -PcatalogBaseUrl=https://<host>/api/v1/ per deployment.
@@ -34,6 +36,14 @@ android {
         val catalogBaseUrl = (project.findProperty("catalogBaseUrl") as? String)
             ?: "https://tea.macsia.fun/api/v1/"
         buildConfigField("String", "CATALOG_BASE_URL", "\"$catalogBaseUrl\"")
+        // Never send personal archives to the legacy catalog host by default.
+        val backupBaseUrl = providers.gradleProperty("backupBaseUrl").orNull.orEmpty()
+        if (backupBaseUrl.isNotEmpty()) {
+            val url = URI(backupBaseUrl)
+            require(url.scheme == "https" && url.host != null && url.userInfo == null &&
+                url.query == null && url.fragment == null && url.path.endsWith("/"))
+        }
+        buildConfigField("String", "BACKUP_BASE_URL", "\"$backupBaseUrl\"")
 
         // Shared anti-spam token for the opt-in diagnostics endpoint (decision #111). NOT a secret in
         // the security sense — it ships in the APK — so it's a plain build input (env/-Pgradle prop),

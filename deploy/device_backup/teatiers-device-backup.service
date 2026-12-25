@@ -1,0 +1,26 @@
+[Unit]
+Description=TeaTiers private device backup API
+After=local-fs.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=pairing:/etc/teatiers/device-backup.key
+StateDirectory=teatiers-device-backup
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/teatiers-device-backup
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/teatiers/backup_service.py --store /var/lib/teatiers-device-backup/vault serve
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

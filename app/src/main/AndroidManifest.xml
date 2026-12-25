@@ -4,6 +4,7 @@
     <!-- Catalog search reads the shared catalog API over HTTPS (M3). User data stays on-device;
          only a typed query string ever leaves the app (plan privacy note). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- In-app self-update (decision #119): install a verified, downloaded release APK via
          PackageInstaller. The user still grants "install unknown apps" per-source + confirms each
@@ -19,6 +20,11 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.TeaTiers">
+
+        <service
+            android:name=".data.backup.BackupJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
 
         <activity
             android:name=".MainActivity"

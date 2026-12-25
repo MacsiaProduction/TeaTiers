@@ -50,7 +50,7 @@ class BackupViewModelTest {
             gate.await()
             BackupResult.Imported(teaCount = 1)
         }
-        val viewModel = BackupViewModel(backupManager, enrichmentManager)
+        val viewModel = BackupViewModel(backupManager, enrichmentManager, mockk())
 
         viewModel.importFrom(uri)
         assertTrue(viewModel.busy.value)
@@ -68,7 +68,7 @@ class BackupViewModelTest {
             gate.await()
             BackupResult.Imported(teaCount = 1)
         }
-        val viewModel = BackupViewModel(backupManager, enrichmentManager)
+        val viewModel = BackupViewModel(backupManager, enrichmentManager, mockk())
 
         viewModel.importFrom(uri)
         assertTrue(viewModel.busy.value)
@@ -82,7 +82,7 @@ class BackupViewModelTest {
     @Test
     fun `a successful import force-resumes enrichment of the restored teas (UX3-P2-17)`() = runTest {
         coEvery { backupManager.importFrom(any()) } returns BackupResult.Imported(teaCount = 3)
-        val viewModel = BackupViewModel(backupManager, enrichmentManager)
+        val viewModel = BackupViewModel(backupManager, enrichmentManager, mockk())
 
         viewModel.importFrom(uri)
         advanceUntilIdle()
@@ -94,7 +94,7 @@ class BackupViewModelTest {
     @Test
     fun `a rejected import leaves enrichment untouched`() = runTest {
         coEvery { backupManager.importFrom(any()) } returns BackupResult.InvalidFile
-        val viewModel = BackupViewModel(backupManager, enrichmentManager)
+        val viewModel = BackupViewModel(backupManager, enrichmentManager, mockk())
 
         viewModel.importFrom(uri)
         advanceUntilIdle()
@@ -105,7 +105,7 @@ class BackupViewModelTest {
     @Test
     fun `undoing a restore also force-resumes enrichment of the reinstated teas (UX3-P2-17)`() = runTest {
         coEvery { backupManager.restoreSafetyBackup() } returns BackupResult.Imported(teaCount = 2)
-        val viewModel = BackupViewModel(backupManager, enrichmentManager)
+        val viewModel = BackupViewModel(backupManager, enrichmentManager, mockk())
 
         viewModel.restoreSafetyBackup()
         advanceUntilIdle()
