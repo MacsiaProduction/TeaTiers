@@ -18,9 +18,7 @@ import org.robolectric.annotation.Config
  * Actions has no emulator and there's no local device, so these run in the unit-test suite
  * (`./gradlew testDebugUnitTest`, the `check` gate).
  *
- * **v7 (tea/sample split, #132) is a DESTRUCTIVE reset, not a migration** (owner decision 2026-06-23:
- * the shipped v0.1.0 collection is mock data), so there is no `Migration(6,7)` to test — this asserts
- * the v7 schema is internally consistent (matches the committed `7.json`) and that the FK invariants
+ * Test the shipped v6 upgrade and the FK invariants
  * the split relies on actually hold on Robolectric's SQLite: CASCADE delete of a sample's children,
  * rejection of orphan links, and `ON DELETE SET NULL` so evicting a catalog ref never deletes a
  * sample (P1-1).
@@ -57,14 +55,30 @@ class TeaDatabaseMigrationTest {
     }
 
     @Test
-    fun v7_isTheDurableBaseline_neverDestructivelyResetFromV7Onward() {
-        // Data-loss guard (AND): only the pre-launch mock schemas v1..v6 may be destructively reset on
-        // upgrade. v7 (the public baseline) and anything newer must require an explicit Migration —
-        // adding 7 here, or reverting to a blanket fallbackToDestructiveMigration, would silently wipe
-        // a real user's collection on the next schema bump. This pins the AppModule policy.
-        val resetFrom = AppModule.DESTRUCTIVE_RESET_FROM.toList()
-        assertEquals("only pre-v7 versions are destructively reset", listOf(1, 2, 3, 4, 5, 6), resetFrom)
-        assertEquals("v7 is never destructively reset", false, resetFrom.contains(7))
+    fun v6_to_v9_preservesPersonalCollection() {
+        assertEquals(listOf(1, 2, 3, 4, 5), AppModule.DESTRUCTIVE_RESET_FROM.toList())
+        helper.createDatabase(TEST_DB, 6).use { db ->
+            db.execSQL("INSERT INTO boards VALUES ('b','My board',0)")
+            db.execSQL("INSERT INTO tiers VALUES ('s','b','S',0,NULL)")
+            db.execSQL("INSERT INTO teas(id,nameRu,type,notes,catalogTeaId,enrichmentState) " +
+                "VALUES ('t','Чай','RED','茶',42,'DONE'),('u','Другой','RED',NULL,NULL,'NONE')")
+            db.execSQL("INSERT INTO placements VALUES ('p','b','t','s',0)")
+            db.execSQL("INSERT INTO tea_flavors VALUES ('t','SWEETNESS',3,0)")
+            db.execSQL("INSERT INTO purchase_locations VALUES ('l','t',0,'TEXT',NULL,'Shop')")
+            db.execSQL("INSERT INTO tea_photos VALUES ('f','t','/photo.jpg',0,'USER',NULL,NULL,1)")
+        }
+        helper.runMigrationsAndValidate(TEST_DB, 9, true, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).use { db ->
+            db.query("SELECT COUNT(*) FROM tea_samples").use { it.moveToFirst(); assertEquals(2, it.getInt(0)) }
+            db.query(
+                "SELECT notes,uri,value,intensity,tierId FROM tea_samples t JOIN catalog_refs c ON c.id=t.catalogTeaId " +
+                    "JOIN tea_photos f ON f.teaId=t.id JOIN purchase_locations l ON l.teaId=t.id " +
+                    "JOIN tea_flavors a ON a.teaId=t.id JOIN placements p ON p.teaId=t.id",
+            ).use {
+                assertEquals(true, it.moveToFirst())
+                assertEquals(listOf("茶", "/photo.jpg", "Shop", "3", "s"), (0..4).map(it::getString))
+            }
+            db.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
+        }
     }
 
     @Test

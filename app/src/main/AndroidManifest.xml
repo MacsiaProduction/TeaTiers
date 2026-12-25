@@ -21,11 +21,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.TeaTiers">
 
-        <service
-            android:name=".data.backup.BackupJobService"
-            android:permission="android.permission.BIND_JOB_SERVICE"
-            android:exported="true" />
-
         <activity
             android:name=".MainActivity"
             android:exported="true"

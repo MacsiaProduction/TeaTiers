@@ -1,0 +1,82 @@
+{
+  "formatVersion": 2,
+  "appVersion": "0.2.0",
+  "exportedAtEpochMs": 1,
+  "boards": [
+    {
+      "id": "b",
+      "name": "Чай",
+      "position": 0
+    },
+    {
+      "id": "b2",
+      "name": "收藏",
+      "position": 1
+    }
+  ],
+  "tiers": [
+    {
+      "id": "s",
+      "boardId": "b",
+      "label": "S",
+      "position": 0
+    }
+  ],
+  "catalogRefs": [
+    {
+      "id": 1,
+      "type": "RED"
+    }
+  ],
+  "teas": [
+    {
+      "id": "t",
+      "nameRu": "Дянь Хун",
+      "nameZh": "滇红",
+      "type": "RED",
+      "notes": "Мёд",
+      "catalogTeaId": 1
+    }
+  ],
+  "placements": [
+    {
+      "id": "p",
+      "boardId": "b",
+      "teaId": "t",
+      "tierId": "s",
+      "position": 0
+    },
+    {
+      "id": "q",
+      "boardId": "b2",
+      "teaId": "t",
+      "position": 0
+    }
+  ],
+  "flavors": [
+    {
+      "teaId": "t",
+      "dimension": "SWEETNESS",
+      "intensity": 3,
+      "position": 0
+    }
+  ],
+  "purchases": [
+    {
+      "id": "sale",
+      "teaId": "t",
+      "position": 0,
+      "kind": "TEXT",
+      "value": "Market"
+    }
+  ],
+  "photos": [
+    {
+      "id": "p",
+      "teaId": "t",
+      "position": 0,
+      "source": "USER",
+      "bundledFileName": "p.jpg"
+    }
+  ]
+}

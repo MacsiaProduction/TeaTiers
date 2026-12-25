@@ -16,6 +16,19 @@ import org.junit.jupiter.api.Test
 
 class BackupModelsTest {
 
+    @Test
+    fun `server fixture restores the complete v2 sample`() {
+        val text = checkNotNull(javaClass.getResource("/backup-v2.json")).readText()
+        val rows = Json.decodeFromString<BackupBundle>(text).toSeedEntities(mapOf("p.jpg" to "/photo.jpg"))
+        assertEquals(2, rows.boards.size)
+        assertEquals(2, rows.placements.size)
+        assertEquals("Мёд", rows.teas.single().notes)
+        assertEquals("滇红", rows.teas.single().nameZh)
+        assertEquals("/photo.jpg", rows.photos.single().uri)
+        assertEquals("Market", rows.purchases.single().value)
+        assertEquals(3, rows.flavors.single().intensity)
+    }
+
     private fun snapshot(): SeedEntities = SeedEntities(
         // Non-null createdAtEpochMs so the round-trip equality assertion guards the v9 created-at field.
         boards = listOf(BoardEntity("b1", "Daily", 0, createdAtEpochMs = 111L)),

@@ -1,6 +1,5 @@
 package com.macsia.teatiers.data.backup
 
-import android.app.job.JobScheduler
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -38,12 +37,12 @@ class ScheduledBackupsTest {
     private val key = "a".repeat(43)
     private val remote = mockk<BackupRemote>(relaxed = true)
     private val prefs = InMemoryPreferences()
-    private val scheduler = mockk<JobScheduler>(relaxed = true)
+    private val scheduler = mockk<BackupJobs>(relaxed = true)
 
     private fun coordinator(count: Int): ScheduledBackups {
         val manager = mockk<BackupManager>()
         coEvery { manager.withSnapshot<Unit>(any()) } coAnswers {
-            val file = dir.resolve("test.zip").apply { writeText("test") }
+            val file = dir.resolve("test.zip").apply { outputStream().use { BackupArchive.write(it, "{}", emptyList()) } }
             firstArg<suspend (File, Int) -> Unit>()(file, count)
         }
         val keys = mockk<DeviceCredential>()
@@ -51,8 +50,7 @@ class ScheduledBackupsTest {
         every { keys.open("sealed") } returns key
         every { remote.activate(code) } returns key
         val context = mockk<Context>()
-        every { context.getSystemService(JobScheduler::class.java) } returns scheduler
-        return ScheduledBackups(context, prefs, manager, keys, remote)
+        return ScheduledBackups(context, prefs, manager, keys, remote, scheduler)
     }
 
     @Test
@@ -63,25 +61,43 @@ class ScheduledBackupsTest {
         assertFalse(prefs.data.value.asMap().containsValue(key))
         assertTrue(backups.save(background = true))
         assertTrue(runCatching { backups.save(false) }.exceptionOrNull() is EmptyCollection)
-        verify(exactly = 0) { remote.upload(any(), any(), any()) }
+        verify(exactly = 0) { remote.upload(any(), any(), any(), any()) }
     }
 
     @Test
     fun `failed upload does not advance last success and retries on the same device`() = runTest {
         val backups = coordinator(1)
         backups.activate(code)
-        every { remote.upload(any(), any(), any()) } throws IOException()
+        every { remote.upload(any(), any(), any(), any()) } throws IOException()
         assertTrue(runCatching { backups.save(false) }.isFailure)
         assertTrue(backups.settings.first().remoteError)
         assertEquals(null, backups.settings.first().remoteTime)
-        every { remote.upload(any(), any(), any()) } returns Unit
+        every { remote.upload(any(), any(), any(), any()) } returns SnapshotInfo("id", 1, 1, 1, 1, 1, 1)
         assertTrue(backups.save(false))
         val retried = backups.settings.first()
         assertTrue(retried.remoteTime != null && !retried.remoteError)
         backups.disconnect()
-        verify(exactly = 1) { scheduler.cancel(any()) }
+        verify(exactly = 1) { scheduler.cancel() }
         verify(exactly = 1) { remote.revoke(key) }
         assertFalse(backups.settings.first().connected)
+    }
+
+    @Test
+    fun `a matching version skips upload and a second device cannot overwrite it silently`() = runTest {
+        val backups = coordinator(1)
+        backups.activate(code)
+        val head = SnapshotInfo("id", 1, 1, 1, 1, 1, 1)
+        every { remote.upload(any(), any(), any(), null) } returns head
+        every { remote.history(key) } returns listOf(head)
+        backups.save(false)
+        backups.save(false)
+        every { remote.history(key) } returns listOf(head.copy(id = "changed"))
+        assertTrue(runCatching { backups.save(false) }.exceptionOrNull() is BackupConflict)
+        assertTrue(backups.settings.first().conflict)
+        verify(exactly = 1) { remote.upload(any(), any(), any(), any()) }
+        every { remote.upload(any(), any(), any(), "changed") } returns head
+        backups.save(false, "changed")
+        assertFalse(backups.settings.first().conflict)
     }
 
     @Test

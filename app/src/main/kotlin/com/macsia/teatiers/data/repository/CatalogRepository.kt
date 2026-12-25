@@ -59,7 +59,7 @@ sealed interface CatalogBrowseResult {
 
 /** Outcome of loading one catalog tea's full detail (plan §5, `GET /teas/{id}`). */
 sealed interface CatalogDetailResult {
-    data class Loaded(val detail: CatalogTeaDetail) : CatalogDetailResult
+    data class Loaded(val detail: CatalogTeaDetail, val fromCache: Boolean = false) : CatalogDetailResult
 
     /**
      * The tea was withdrawn from the catalog: retracted, or merged with a broken survivor chain
@@ -143,6 +143,9 @@ sealed interface OcrResult {
 interface CatalogRepository {
     /** Network-first search; on failure falls back to the offline cache (plan §4b/§6 step 1).
      *  [type], when set, narrows to one category (UX-F-1) — ignored by the offline cache fallback. */
+    /** No network access: a label may contain private text which has not been reviewed yet. */
+    suspend fun suggestNames(raw: String, corrected: String): List<String> = emptyList()
+
     suspend fun search(query: String, type: TeaType? = null, limit: Int = DEFAULT_LIMIT): CatalogSearchResult
 
     /**
@@ -156,10 +159,7 @@ interface CatalogRepository {
     /** Which tea types currently exist in the catalog (UX-F-1), for the Browse type-filter chips. */
     suspend fun facets(): CatalogFacetsResult
 
-    /**
-     * Loads one tea's full detail from the network. Detail is not cached (unlike search): it is only
-     * reached on an explicit tap, so a failure surfaces a retry rather than a stale offline copy.
-     */
+    /** Reuse a recent active detail only when the network is unreachable. */
     suspend fun detail(id: Long): CatalogDetailResult
 
     /**
@@ -188,7 +188,26 @@ class DefaultCatalogRepository @Inject constructor(
     private val api: CatalogApi,
     private val catalogDao: CatalogDao,
     private val json: Json,
+    private val details: DetailCache? = null,
 ) : CatalogRepository {
+    override suspend fun suggestNames(raw: String, corrected: String): List<String> = withContext(Dispatchers.Default) {
+        try {
+            val recent = catalogDao.search("", null, 500).map { it.toDomain() }
+            labelSuggestions(raw, corrected, recent)
+        } catch (_: android.database.sqlite.SQLiteException) {
+            emptyList()
+        }
+    }
+
+    private suspend fun cacheResults(teas: List<CatalogTea>) {
+        if (teas.isEmpty()) return
+        val now = System.currentTimeMillis()
+        teas.forEach { tea ->
+            val cached = details?.read(tea.id)
+            if (cached != null && tea.publicId != cached.publicId) details?.forget(tea.id)
+        }
+        catalogDao.upsertAll(teas.map { it.toCacheEntity(now) })
+    }
 
     override suspend fun search(query: String, type: TeaType?, limit: Int): CatalogSearchResult {
         val trimmed = query.trim()
@@ -196,10 +215,7 @@ class DefaultCatalogRepository @Inject constructor(
         return withContext(Dispatchers.IO) {
             try {
                 val teas = api.search(query = trimmed, type = type?.name, limit = limit).items.map { it.toDomain() }
-                if (teas.isNotEmpty()) {
-                    val now = System.currentTimeMillis()
-                    catalogDao.upsertAll(teas.map { it.toCacheEntity(now) })
-                }
+                cacheResults(teas)
                 CatalogSearchResult.Loaded(teas, fromCache = false)
             } catch (_: IOException) {
                 cachedOr(trimmed, type, limit, CatalogSearchResult.Offline)
@@ -215,10 +231,7 @@ class DefaultCatalogRepository @Inject constructor(
                 // No `q` => browse mode; the server paginates by id and returns nextCursor.
                 val page = api.search(query = null, type = type?.name, cursor = cursor, limit = limit)
                 val teas = page.items.map { it.toDomain() }
-                if (teas.isNotEmpty()) {
-                    val now = System.currentTimeMillis()
-                    catalogDao.upsertAll(teas.map { it.toCacheEntity(now) })
-                }
+                cacheResults(teas)
                 CatalogBrowseResult.Loaded(teas, page.nextCursor)
             } catch (_: IOException) {
                 CatalogBrowseResult.Offline
@@ -243,10 +256,18 @@ class DefaultCatalogRepository @Inject constructor(
             val response = api.detail(id)
             val body = response.body()
             when {
-                response.isSuccessful && body != null -> CatalogDetailResult.Loaded(body.toDomain())
+                response.isSuccessful && body != null -> {
+                    details?.remember(id, body)
+                    CatalogDetailResult.Loaded(body.toDomain())
+                }
+                response.code() == 404 -> {
+                    details?.forget(id)
+                    CatalogDetailResult.Error
+                }
                 // 410 Gone => withdrawn (retracted, or merged with a broken chain). The body is a
                 // content-free lifecycle marker; decode it to follow the survivor when one is given.
                 response.code() == 410 -> {
+                    details?.forget(id)
                     val lifecycle = response.errorBody()?.string()
                         ?.let { runCatching { json.decodeFromString<TeaLifecycleDto>(it) }.getOrNull() }
                     CatalogDetailResult.Retracted(lifecycle?.supersededByPublicId)
@@ -257,7 +278,8 @@ class DefaultCatalogRepository @Inject constructor(
                 else -> CatalogDetailResult.Error
             }
         } catch (_: IOException) {
-            CatalogDetailResult.Offline
+            details?.read(id)?.let { CatalogDetailResult.Loaded(it.toDomain(), fromCache = true) }
+                ?: CatalogDetailResult.Offline
         } catch (_: HttpException) {
             CatalogDetailResult.Error
         }

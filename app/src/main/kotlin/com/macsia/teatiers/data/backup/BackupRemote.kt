@@ -23,6 +23,19 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 
+@kotlinx.serialization.Serializable
+data class SnapshotInfo(
+    val id: String,
+    val savedAt: Long,
+    val size: Long,
+    val teas: Int,
+    val notes: Int,
+    val photos: Int,
+    val boards: Int,
+    @kotlinx.serialization.Transient val checkedAt: Long? = null,
+)
+
+internal class BackupConflict : IOException()
 internal class AccessDenied : IOException()
 internal class MissingBackup : IOException()
 
@@ -75,6 +88,7 @@ class BackupRemote internal constructor(client: OkHttpClient, private val baseUr
     private fun <T> call(request: Request, block: (Response) -> T): T =
         http.newCall(request).execute().use { response ->
             if (response.code == 401 || response.code == 403) throw AccessDenied()
+            if (response.code == 412) throw BackupConflict()
             if (response.code == 404 && request.method == "GET") throw MissingBackup()
             if (!response.isSuccessful) throw IOException("Backup HTTP ${response.code}")
             block(response)
@@ -89,14 +103,32 @@ class BackupRemote internal constructor(client: OkHttpClient, private val baseUr
         }
     }
 
-    fun upload(token: String, file: File, digest: String) {
-        val req = request("latest", token).header("X-Backup-SHA256", digest)
-            .put(file.asRequestBody("application/zip".toMediaType())).build()
-        call(req) { check(it.header("X-Backup-SHA256") == digest) }
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    fun history(token: String): List<SnapshotInfo> {
+        val req = request("latest", token).build()
+        val url = req.url.newBuilder().addQueryParameter("history", null).build()
+        return call(req.newBuilder().url(url).build()) {
+            check(it.body.contentLength() in 2..65536)
+            val serverTime = it.headers.getDate("Date")?.time
+            json.decodeFromString<List<SnapshotInfo>>(it.body.string()).map { info -> info.copy(checkedAt = serverTime) }
+        }
     }
 
-    fun download(token: String, file: File) {
-        call(request("latest", token).header("Accept-Encoding", "identity").build()) { response ->
+    fun upload(token: String, file: File, digest: String, expected: String?): SnapshotInfo {
+        val req = request("latest", token).header("X-Backup-SHA256", digest)
+        if (expected == null) req.header("If-None-Match", "*") else req.header("If-Match", "\"$expected\"")
+        return call(req.put(file.asRequestBody("application/zip".toMediaType())).build()) {
+            check(it.header("X-Backup-SHA256") == digest && it.body.contentLength() in 1..4096)
+            json.decodeFromString<SnapshotInfo>(it.body.string()).copy(checkedAt = it.headers.getDate("Date")?.time)
+        }
+    }
+
+    fun download(token: String, file: File, version: String? = null) {
+        val req = request("latest", token).header("Accept-Encoding", "identity").build()
+        val url = if (version == null) req.url else req.url.newBuilder().addQueryParameter("id", version).build()
+        call(req.newBuilder().url(url).build()) { response ->
+            if (version != null) check(version.substringAfter('-') == response.header("X-Backup-SHA256"))
             val length = response.body.contentLength()
             check(length in 1..MAX_ARCHIVE_BYTES)
             file.outputStream().use { out -> response.body.byteStream().copyTo(out) }

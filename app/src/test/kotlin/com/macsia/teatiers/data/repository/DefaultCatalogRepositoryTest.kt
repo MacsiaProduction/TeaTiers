@@ -238,6 +238,21 @@ class DefaultCatalogRepositoryTest {
     }
 
     @Test
+    fun `recent detail survives offline but withdrawal evicts it`(@org.junit.jupiter.api.io.TempDir dir: java.io.File) = runTest {
+        val cache = DetailCache(dir, json)
+        val repo = DefaultCatalogRepository(api, dao, json, cache)
+        server.enqueue(MockResponse().setBody(DETAIL_BODY))
+        assertFalse((repo.detail(1) as CatalogDetailResult.Loaded).fromCache)
+        val offline = mockk<CatalogApi>()
+        coEvery { offline.detail(1) } throws java.io.IOException()
+        val second = DefaultCatalogRepository(offline, dao, json, DetailCache(dir, json))
+        assertTrue((second.detail(1) as CatalogDetailResult.Loaded).fromCache)
+        server.enqueue(MockResponse().setResponseCode(410).setBody("{}"))
+        assertTrue(repo.detail(1) is CatalogDetailResult.Retracted)
+        assertEquals(CatalogDetailResult.Offline, second.detail(1))
+    }
+
+    @Test
     fun `detail returns a parsed detail on a network hit`() = runTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody(DETAIL_BODY))
         val repo = DefaultCatalogRepository(api, dao, json)

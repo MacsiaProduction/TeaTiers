@@ -177,11 +177,10 @@ class BackupManagerTest {
     @Test
     fun `a destructive import snapshots the current data, then restoreSafetyBackup undoes it`() = runTest {
         // teaCount > 0 -> the pre-import safety snapshot is taken (it's skipped on an empty DB). The
-        // current corpus is snapshot() (its ph1 file is absent here, so only the url photo survives the
-        // export filter); the incoming archive is a separate valid backup.
+        // Only a URL photo is present in the current collection.
         val dao = mockk<TeaDao>(relaxed = true)
         coEvery { dao.teaCount() } returns 1
-        coEvery { dao.exportSnapshot() } returns snapshot()
+        coEvery { dao.exportSnapshot() } returns snapshot().let { it.copy(photos = it.photos.takeLast(1)) }
         val photoStore = FakePhotoStore()
         val uri = mockk<Uri>()
         val resolver = mockk<ContentResolver> {
@@ -206,7 +205,7 @@ class BackupManagerTest {
     }
 
     @Test
-    fun `import still succeeds but flags undoUnavailable when the safety snapshot fails to write (UX-P1-2)`() =
+    fun `import stops before replacing data if the safety snapshot fails`() =
         runTest {
             // Force the safety-snapshot write to fail: pre-create a plain FILE at the "safety" dir path,
             // so the snapshot's parentFile.mkdirs() can't create a directory there and the subsequent
@@ -230,8 +229,8 @@ class BackupManagerTest {
 
             val result = manager.importFrom(uri)
 
-            assertTrue(result is BackupResult.Imported, "the restore itself must still succeed")
-            assertTrue((result as BackupResult.Imported).undoUnavailable, "must flag the missing undo net")
+            assertTrue(result is BackupResult.Failed)
+            coVerify(exactly = 0) { dao.replaceAll(any()) }
             assertFalse(manager.hasSafetyBackup(), "no snapshot was actually committed")
         }
 
@@ -352,7 +351,7 @@ class BackupManagerTest {
     fun `undo is one-shot — a second restoreSafetyBackup finds no snapshot (finding 1)`() = runTest {
         val dao = mockk<TeaDao>(relaxed = true)
         coEvery { dao.teaCount() } returns 1
-        coEvery { dao.exportSnapshot() } returns snapshot()
+        coEvery { dao.exportSnapshot() } returns snapshot().let { it.copy(photos = it.photos.takeLast(1)) }
         val photoStore = FakePhotoStore()
         val uri = mockk<Uri>()
         val resolver = mockk<ContentResolver> {
@@ -383,7 +382,7 @@ class BackupManagerTest {
         // safety snapshot behind for a restore that never changed anything.
         val dao = mockk<TeaDao>(relaxed = true)
         coEvery { dao.teaCount() } returns 1
-        coEvery { dao.exportSnapshot() } returns snapshot()
+        coEvery { dao.exportSnapshot() } returns snapshot().let { it.copy(photos = it.photos.takeLast(1)) }
         val twoFilePhotos = snapshot().copy(
             photos = listOf(
                 PhotoEntity("ph1", "tea1", "/data/tea_photos/a.png", 0, "USER", null, null, 1L),

@@ -27,6 +27,57 @@ def digest(value):
     return hashlib.sha256(value.encode("ascii")).hexdigest()
 
 
+# Required fields mirror the Android v2 DTOs. Optional nullable fields may be absent.
+REQUIRED = {
+    "boards": ("id name", "position"),
+    "tiers": ("id boardId label", "position"),
+    "catalogRefs": ("type", "id"),
+    "teas": ("id type", ""),
+    "placements": ("id boardId teaId", "position"),
+    "flavors": ("teaId dimension", "position intensity"),
+    "purchases": ("id teaId kind value", "position"),
+    "photos": ("id teaId source", "position"),
+}
+
+
+def check_rows(data):
+    for table, (strings, numbers) in REQUIRED.items():
+        rows = data.get(table)
+        if not isinstance(rows, list):
+            raise ValueError()
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict) or any(not isinstance(row.get(k), str) for k in strings.split()):
+                raise ValueError()
+            for field in numbers.split():
+                bits = 63 if field == "id" else 31
+                if type(row.get(field)) is not int or not -(1 << bits) <= row[field] < (1 << bits):
+                    raise ValueError()
+            key = row["id"] if table != "flavors" else (row["teaId"], row["dimension"])
+            if key in seen:
+                raise ValueError()
+            seen.add(key)
+    teas = {r["id"] for r in data["teas"]}
+    boards = {r["id"] for r in data["boards"]}
+    for table in ("placements", "flavors", "purchases", "photos"):
+        if any(r["teaId"] not in teas for r in data[table]):
+            raise ValueError()
+    for table in ("placements", "tiers"):
+        if any(r["boardId"] not in boards for r in data[table]):
+            raise ValueError()
+    if len({(r["boardId"], r["teaId"]) for r in data["placements"]}) != len(data["placements"]):
+        raise ValueError()
+
+
+def metadata(file):
+    with zipfile.ZipFile(file) as z:
+        data = json.loads(z.read("backup.json"))
+    stat = file.stat()
+    return dict(id=file.stem, savedAt=stat.st_mtime_ns // 1000000, size=stat.st_size,
+                teas=len(data["teas"]), notes=sum(bool(t.get("notes")) for t in data["teas"]),
+                photos=len(data["photos"]), boards=len(data["boards"]))
+
+
 def validate(file):
     with zipfile.ZipFile(file) as z:
         records = z.infolist()
@@ -46,18 +97,27 @@ def validate(file):
         data = json.loads(z.read("backup.json"))
         if not isinstance(data, dict) or data.get("formatVersion") != 2 or not data.get("teas"):
             raise ValueError()
-        for field in ("boards", "tiers", "catalogRefs", "teas", "placements", "flavors", "purchases", "photos"):
-            rows = data.get(field)
-            if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-                raise ValueError()
+        check_rows(data)
         expected = {"backup.json"}
         for row in data["photos"]:
             if row.get("bundledFileName"):
                 expected.add("photos/" + row["bundledFileName"])
             elif not str(row.get("uri") or "").startswith("https://"):
                 raise ValueError()
-        if expected != names or z.testzip() is not None:
+        if expected != names:
             raise ValueError()
+        # A ZIP's timestamps and export time are not collection changes. Photo bytes are.
+        data.pop("exportedAtEpochMs", None)
+        data.pop("appVersion", None)
+        content = hashlib.sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode())
+        for name in sorted(names - {"backup.json"}):
+            with z.open(name) as photo:
+                content.update(hashlib.file_digest(photo, "sha256").digest())
+        return content.digest()
+
+
+class Conflict(Exception):
+    pass
 
 
 class Vault:
@@ -123,7 +183,7 @@ class Vault:
     def versions(self, owner):
         return sorted((self.root / digest(owner)).glob("*.zip"), reverse=True)
 
-    def save(self, token, body, length, checksum):
+    def save(self, token, body, length, checksum, expected):
         owner, _ = self.device(token)
         if not 0 < length <= LIMIT or not re.fullmatch("[a-f0-9]{64}", checksum):
             raise ValueError()
@@ -147,13 +207,19 @@ class Vault:
                 os.fsync(out.fileno())
             if not hmac.compare_digest(sha.hexdigest(), checksum):
                 raise ValueError()
-            validate(tmp)
+            fingerprint = validate(tmp)
             self.device(token)
             existing = self.versions(owner)
-            if existing and existing[0].name.endswith("-" + checksum + ".zip"):
-                return
+            current = existing[0] if existing else None
+            if current and fingerprint == validate(current):
+                with current.open("rb") as f:
+                    if hashlib.file_digest(f, "sha256").hexdigest() == current.stem.split("-")[1]:
+                        return current
+            if expected != (current.stem if current else ""):
+                raise Conflict()
             seq = int(existing[0].name.split("-")[0]) + 1 if existing else 1
-            tmp.replace(folder / f"{seq:020d}-{checksum}.zip")
+            saved = folder / f"{seq:020d}-{checksum}.zip"
+            tmp.replace(saved)
             fd = os.open(folder, os.O_RDONLY)
             try:
                 os.fsync(fd)
@@ -161,6 +227,7 @@ class Vault:
                 os.close(fd)
             for stale in existing[6:]:
                 stale.unlink()
+            return saved
         finally:
             tmp.unlink(missing_ok=True)
 
@@ -189,7 +256,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_backup(self):
         vault = self.server.vault
-        action = self.command, self.path
+        path, _, query = self.path.partition("?")
+        action = self.command, path
         try:
             if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
                 return self.respond(400)
@@ -205,17 +273,30 @@ class Handler(BaseHTTPRequestHandler):
                 if length > LIMIT:
                     return self.respond(413)
                 sha = self.headers.get("X-Backup-SHA256", "")
-                vault.save(token, self.rfile, length, sha)
-                return self.respond(201, sha=sha)
+                match = self.headers.get("If-Match", "")
+                if self.headers.get("If-None-Match") == "*" and not match:
+                    expected = ""
+                elif re.fullmatch(r'"[0-9]{20}-[a-f0-9]{64}"', match):
+                    expected = match[1:-1]
+                else:
+                    # An older client can safely retry identical content, never replace history.
+                    expected = None
+                saved = vault.save(token, self.rfile, length, sha, expected)
+                return self.respond(201, json.dumps(metadata(saved)).encode(), sha=sha)
             if action == ("GET", BASE + "latest"):
                 versions = vault.versions(owner)
-                if versions:
-                    with versions[0].open("rb") as stream:
-                        return self.respond(200, sha=versions[0].stem.split("-")[1], stream=stream)
+                if query == "history":
+                    return self.respond(200, json.dumps([metadata(v) for v in versions]).encode())
+                for version in versions:
+                    if not query or query == "id=" + version.stem:
+                        with version.open("rb") as stream:
+                            return self.respond(200, sha=version.stem.split("-")[1], stream=stream)
             if action == ("DELETE", BASE + "device"):
                 vault.revoke(owner, device_id)
                 return self.respond(204)
             return self.respond(404)
+        except Conflict:
+            self.respond(412)
         except PermissionError:
             self.respond(401)
         except (ValueError, TypeError, zipfile.BadZipFile, zlib.error, EOFError, RecursionError):

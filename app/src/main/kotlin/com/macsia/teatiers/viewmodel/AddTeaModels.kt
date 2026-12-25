@@ -50,7 +50,7 @@ fun visibleExtendedDimensions(
 sealed interface ScanUiState {
     data object Idle : ScanUiState
     data object Recognizing : ScanUiState
-    data class Review(val text: String) : ScanUiState
+    data class Review(val text: String, val suggestions: List<String> = emptyList()) : ScanUiState
 }
 
 /**

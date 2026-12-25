@@ -1,5 +1,6 @@
 package com.macsia.teatiers.viewmodel
 
+import com.macsia.teatiers.data.repository.levenshtein
 import com.macsia.teatiers.domain.model.Board
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaType
@@ -96,6 +97,7 @@ private fun Tea.matchesQuery(needle: String): Boolean =
         fuzzyContains(origin, needle) ||
         fuzzyContains(vendor, needle) ||
         fuzzyContains(product, needle) ||
+        notes?.contains(needle, ignoreCase = true) == true ||
         harvestYear?.toString()?.contains(needle) == true
 
 private val Whitespace = Regex("\\s+")
@@ -114,23 +116,4 @@ private fun fuzzyContains(field: String?, needle: String): Boolean {
     if (needle.length < 3) return false
     val maxDistance = if (needle.length <= 5) 1 else 2
     return haystack.split(Whitespace).any { word -> levenshtein(needle, word) <= maxDistance }
-}
-
-/** Classic O(n·m) edit distance; fine at the word lengths tea-name fields actually have. */
-private fun levenshtein(a: String, b: String): Int {
-    if (a.isEmpty()) return b.length
-    if (b.isEmpty()) return a.length
-    val dp = Array(a.length + 1) { IntArray(b.length + 1) }
-    for (i in 0..a.length) dp[i][0] = i
-    for (j in 0..b.length) dp[0][j] = j
-    for (i in 1..a.length) {
-        for (j in 1..b.length) {
-            dp[i][j] = if (a[i - 1] == b[j - 1]) {
-                dp[i - 1][j - 1]
-            } else {
-                1 + minOf(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1])
-            }
-        }
-    }
-    return dp[a.length][b.length]
 }

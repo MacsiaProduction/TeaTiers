@@ -40,7 +40,7 @@ sealed interface CatalogDetailUiState {
     data object Loading : CatalogDetailUiState
 
     /** Detail loaded. */
-    data class Loaded(val detail: CatalogTeaDetail) : CatalogDetailUiState
+    data class Loaded(val detail: CatalogTeaDetail, val fromCache: Boolean = false) : CatalogDetailUiState
 
     /** The catalog entry was withdrawn (retracted/merged). No content to show; not retryable. */
     data object Withdrawn : CatalogDetailUiState
@@ -58,7 +58,7 @@ sealed interface CatalogDetailUiState {
 /** Maps a catalog-detail fetch outcome to the sheet's UI state. Shared by the add-form and browse
  *  screens (R4-JRN-2) so both surface the same detail sheet from the same repository call. */
 fun CatalogDetailResult.toUiState(): CatalogDetailUiState = when (this) {
-    is CatalogDetailResult.Loaded -> CatalogDetailUiState.Loaded(detail)
+    is CatalogDetailResult.Loaded -> CatalogDetailUiState.Loaded(detail, fromCache)
     is CatalogDetailResult.Retracted -> CatalogDetailUiState.Withdrawn
     CatalogDetailResult.Offline -> CatalogDetailUiState.Offline
     CatalogDetailResult.RateLimited -> CatalogDetailUiState.RateLimited

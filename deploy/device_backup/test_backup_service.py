@@ -3,6 +3,7 @@ import hashlib
 import http.client
 import io
 import json
+from pathlib import Path
 import tempfile
 import threading
 import unittest
@@ -11,13 +12,13 @@ from http.server import HTTPServer
 from unittest.mock import patch
 
 from ionos_pairing import issue_teatiers
-from backup_service import BASE, CODE_SECONDS, Handler, Vault
+from backup_service import BASE, CODE_SECONDS, Handler, Vault, Conflict, validate
 
 
-def archive(note, photo=True):
-    data = dict(formatVersion=2, teas=[dict(id="t", type="RED", notes=note)],
+def archive(note, photo=True, stamp=0):
+    data = dict(formatVersion=2, exportedAtEpochMs=stamp, teas=[dict(id="t", type="RED", notes=note)],
                 boards=[], tiers=[], catalogRefs=[], placements=[], flavors=[], purchases=[],
-                photos=[dict(id="p", teaId="t", bundledFileName="p.jpg")])
+                photos=[dict(id="p", teaId="t", source="USER", position=0, bundledFileName="p.jpg")])
     result = io.BytesIO()
     with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("backup.json", json.dumps(data))
@@ -35,6 +36,22 @@ class Backups(unittest.TestCase):
 
     def issue(self):
         return issue_teatiers(self.key).replace('-', '')
+
+    def test_shared_android_fixture(self):
+        fixture = Path(__file__).resolve().parents[2] / "app/src/test/resources/backup-v2.json"
+        data = json.loads(fixture.read_text())
+        for valid in (True, False):
+            if not valid:
+                del data["photos"][0]["position"]
+            stream = io.BytesIO()
+            with zipfile.ZipFile(stream, "w") as z:
+                z.writestr("backup.json", json.dumps(data))
+                z.writestr("photos/p.jpg", b"fixture")
+            if valid:
+                validate(stream)
+            else:
+                with self.assertRaises(ValueError):
+                    validate(stream)
 
     def test_expired_forged_and_reused(self):
         code = self.issue()
@@ -64,14 +81,30 @@ class Backups(unittest.TestCase):
 
     def test_bad_files_preserve_previous_and_retention(self):
         key = self.store.activate(self.issue())
+        head = ""
         for i in range(10):
             data = archive(str(i))
-            self.store.save(key, io.BytesIO(data), len(data), hashlib.sha256(data).hexdigest())
+            head = self.store.save(key, io.BytesIO(data), len(data), hashlib.sha256(data).hexdigest(), head).stem
         self.assertEqual(7, len(self.store.versions("owner")))
         for invalid in [archive("bad", False), b"invalid"]:
             with self.assertRaises((ValueError, zipfile.BadZipFile)):
-                self.store.save(key, io.BytesIO(invalid), len(invalid), hashlib.sha256(invalid).hexdigest())
+                self.store.save(key, io.BytesIO(invalid), len(invalid), hashlib.sha256(invalid).hexdigest(), head)
         self.assertEqual(data, self.store.versions("owner")[0].read_bytes())
+
+    def test_semantic_dedup_and_conflict(self):
+        token = self.store.activate(self.issue())
+
+        def save(data, expected):
+            return self.store.save(token, io.BytesIO(data), len(data), hashlib.sha256(data).hexdigest(), expected)
+
+        first = save(archive("original"), "")
+        second = save(archive("edit"), first.stem)
+        for i in range(8):
+            self.assertEqual(second, save(archive("edit", stamp=i), first.stem))
+        for stale in (None, "", first.stem):
+            with self.assertRaises(Conflict):
+                save(archive("stale"), stale)
+        self.assertEqual([second, first], self.store.versions("owner"))
 
     def test_api_round_trip_and_revocation(self):
         server = HTTPServer(("127.0.0.1", 0), Handler)
@@ -82,10 +115,15 @@ class Backups(unittest.TestCase):
         self.addCleanup(worker.join)
         self.addCleanup(server.shutdown)
 
-        def call(method, path, key, status, data=b"", sha=None):
+        def call(method, path, key, status, data=b"", sha=None, match=""):
             client = http.client.HTTPConnection(*server.server_address, timeout=5)
             try:
                 headers = {"Authorization": "Bearer " + key}
+                if method == "PUT":
+                    if match:
+                        headers["If-Match"] = '"' + match + '"'
+                    else:
+                        headers["If-None-Match"] = "*"
                 if sha:
                     headers["X-Backup-SHA256"] = sha
                 client.request(method, BASE + path, data, headers)
@@ -105,7 +143,12 @@ class Backups(unittest.TestCase):
         data = archive("заметка 茶")
         expected = hashlib.sha256(data).hexdigest()
         call("GET", "latest", first, 404)
-        call("PUT", "latest", first, 201, data, expected)
+        result = json.loads(call("PUT", "latest", first, 201, data, expected))
+        self.assertEqual([result], json.loads(call("GET", "latest?history", second, 200)))
+        self.assertEqual(data, call("GET", "latest?id=" + result["id"], second, 200))
+        call("GET", "latest?id=missing", second, 404)
+        stale = archive("stale")
+        call("PUT", "latest", second, 412, stale, hashlib.sha256(stale).hexdigest())
         call("PUT", "latest", second, 400, data, "0" * 64)
         call("GET", "latest", other, 401)
         call("DELETE", "device", first, 204)

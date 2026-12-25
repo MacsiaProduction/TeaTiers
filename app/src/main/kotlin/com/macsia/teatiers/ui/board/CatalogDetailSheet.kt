@@ -93,6 +93,7 @@ fun CatalogDetailSheet(
             )
             is CatalogDetailUiState.Loaded -> CatalogDetailContent(
                 detail = state.detail,
+                fromCache = state.fromCache,
                 onUse = { onUse(state.detail) },
             )
         }
@@ -145,7 +146,7 @@ private fun DetailMessage(text: String, onRetry: (() -> Unit)? = null) {
 }
 
 @Composable
-private fun CatalogDetailContent(detail: CatalogTeaDetail, onUse: () -> Unit) {
+private fun CatalogDetailContent(detail: CatalogTeaDetail, fromCache: Boolean, onUse: () -> Unit) {
     val liquor = TeaTheme.colors.liquorByType[detail.type] ?: MaterialTheme.colorScheme.secondary
     // Catalog descriptions are keyed by locale (ru/en/...); prefer the device language, then fall back.
     val deviceLanguage = LocalConfiguration.current.locales[0].language
@@ -163,6 +164,7 @@ private fun CatalogDetailContent(detail: CatalogTeaDetail, onUse: () -> Unit) {
             .imePadding(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        if (fromCache) Text(stringResource(R.string.catalog_cached_detail))
         detail.images.forEach { image ->
             SubcomposeAsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)

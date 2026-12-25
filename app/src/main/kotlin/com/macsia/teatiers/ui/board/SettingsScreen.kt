@@ -1,6 +1,8 @@
 package com.macsia.teatiers.ui.board
 
 import android.content.Intent
+import com.macsia.teatiers.data.backup.SnapshotInfo
+import com.macsia.teatiers.data.backup.CollectionCounts
 import android.os.Build
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -215,6 +217,9 @@ fun SettingsScreen(
                 disconnect = backupViewModel::disconnect,
                 toggle = backupViewModel::toggleAuto,
                 save = backupViewModel::saveNow,
+                counts = backupViewModel.counts.collectAsStateWithLifecycle().value,
+                versions = backupViewModel.history.collectAsStateWithLifecycle().value,
+                refresh = backupViewModel::refreshHistory,
                 restore = backupViewModel::restoreServer,
             )
 
@@ -650,10 +655,17 @@ private fun CopySettings(
     activate: (String) -> Unit,
     disconnect: () -> Unit,
     toggle: (Boolean) -> Unit,
-    save: () -> Unit,
-    restore: () -> Unit,
+    save: (String?) -> Unit,
+    counts: CollectionCounts?,
+    versions: List<SnapshotInfo>?,
+    refresh: () -> Unit,
+    restore: (SnapshotInfo) -> Unit,
 ) {
     var dialog by remember { mutableStateOf<BackupDialog?>(null) }
+    var selected by remember { mutableStateOf<SnapshotInfo?>(null) }
+    var showHistory by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val date = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
     val host = remember { java.net.URI(BuildConfig.BACKUP_BASE_URL).host.orEmpty() }
     SettingsSection(title = stringResource(R.string.backup_automatic)) {
         if (!state.connected) {
@@ -662,7 +674,15 @@ private fun CopySettings(
         if (state.connected) {
             Text(host, style = MaterialTheme.typography.titleSmall)
             Text(copyStatus(state.remoteTime, state.remoteError), style = MaterialTheme.typography.bodySmall)
-            ActionRow(stringResource(R.string.backup_rest_remote), null) { dialog = BackupDialog.RESTORE }
+            state.checkedAt?.let { Text(stringResource(R.string.backup_checked, date.format(Date(it)))) }
+            if (state.denied || state.conflict) {
+                Text(stringResource(if (state.denied) R.string.backup_access_denied else R.string.backup_conflict),
+                    color = MaterialTheme.colorScheme.error)
+            }
+            ActionRow(stringResource(R.string.backup_history), null) {
+                showHistory = true
+                refresh()
+            }
             TextButton(onClick = { dialog = BackupDialog.DISCONNECT }) {
                 Text(stringResource(R.string.backup_disconnect))
             }
@@ -670,8 +690,42 @@ private fun CopySettings(
         if (state.connected) {
             SwitchRow(stringResource(R.string.backup_schedule), stringResource(R.string.backup_schedule_hint),
                 state.automatic, toggle)
-            Button(onClick = save, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.backup_save_now)) }
+            Button(onClick = { save(null) }, enabled = !state.conflict && !state.denied,
+                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.backup_save_now)) }
         }
+    }
+    if (showHistory && versions != null) {
+        AlertDialog(
+            onDismissRequest = { showHistory = false },
+            title = { Text(stringResource(R.string.backup_history)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (versions.isEmpty()) Text(stringResource(R.string.backup_none_remote))
+                    versions.forEachIndexed { index, version ->
+                        val time = date.format(Date(version.savedAt))
+                        ActionRow(
+                            if (index == 0) stringResource(R.string.backup_latest, time) else time,
+                            stringResource(R.string.backup_summary, version.teas, version.notes, version.photos,
+                                version.boards, android.text.format.Formatter.formatShortFileSize(context, version.size)),
+                        ) {
+                            selected = version
+                            showHistory = false
+                            dialog = BackupDialog.RESTORE
+                        }
+                    }
+                    if (state.conflict && versions.isNotEmpty()) {
+                        TextButton(onClick = {
+                            selected = versions.first()
+                            showHistory = false
+                            dialog = BackupDialog.REPLACE
+                        }) { Text(stringResource(R.string.backup_keep_local)) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHistory = false }) { Text(stringResource(R.string.backup_cancel_action)) }
+            },
+        )
     }
     val action = dialog ?: return
     // Do not save an activation secret in Android's saved-instance state.
@@ -681,9 +735,22 @@ private fun CopySettings(
         onDismissRequest = { dialog = null },
         title = { Text(stringResource(action.title)) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (action == BackupDialog.RESTORE || action == BackupDialog.REPLACE) {
+                    counts?.let { local ->
+                        Text(stringResource(R.string.backup_current_summary, local.teas, local.notes, local.photos, local.boards))
+                    }
+                    selected?.let { item ->
+                        Text(date.format(Date(item.savedAt)), style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.backup_summary, item.teas, item.notes, item.photos,
+                            item.boards, android.text.format.Formatter.formatShortFileSize(context, item.size)))
+                    }
+                }
                 Text(stringResource(action.message, host))
                 if (action == BackupDialog.CONNECT) {
+                    TextButton(onClick = { context.openExternalUrl("https://t.me/Best_ionos_VPN_bot") }) {
+                        Text(stringResource(R.string.backup_open_bot))
+                    }
                     OutlinedTextField(
                         value = code, onValueChange = { code = it.take(40) },
                         singleLine = true,
@@ -702,7 +769,8 @@ private fun CopySettings(
                     when (action) {
                         BackupDialog.CONNECT -> activate(clean)
                         BackupDialog.DISCONNECT -> disconnect()
-                        BackupDialog.RESTORE -> restore()
+                        BackupDialog.RESTORE -> selected?.let(restore)
+                        BackupDialog.REPLACE -> selected?.let { save(it.id) }
                     }
                 },
             ) { Text(stringResource(action.confirm)) }
@@ -716,7 +784,8 @@ private fun CopySettings(
 private enum class BackupDialog(@StringRes val title: Int, @StringRes val message: Int, @StringRes val confirm: Int) {
     CONNECT(R.string.backup_server_title, R.string.backup_server_consent, R.string.backup_connect),
     DISCONNECT(R.string.backup_disconnect, R.string.backup_disconnect_hint, R.string.backup_disconnect),
-    RESTORE(R.string.backup_rest_title, R.string.backup_import_confirm_message, R.string.backup_import_confirm_action),
+    REPLACE(R.string.backup_keep_local, R.string.backup_replace_hint, R.string.backup_keep_local),
+    RESTORE(R.string.backup_rest_title, R.string.backup_restore_hint, R.string.backup_import_confirm_action),
 }
 
 @Composable

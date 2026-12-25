@@ -144,7 +144,7 @@ fun BoardsScreen(
             ) {
                 if (showIntro) {
                     item(key = "intro") {
-                        IntroCard(onDismiss = viewModel::dismissIntro)
+                        IntroCard(onDismiss = viewModel::dismissIntro, onRestore = onOpenSettings)
                     }
                 }
                 // UX2-P1-10: independent of showIntro, so this stays reachable after the one-time
@@ -314,7 +314,7 @@ private fun BoardSummaryCard(
  * examples. Dismissible, persisted via [BoardsViewModel.dismissIntro] so it shows only once.
  */
 @Composable
-private fun IntroCard(onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+private fun IntroCard(onDismiss: () -> Unit, onRestore: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -333,6 +333,7 @@ private fun IntroCard(onDismiss: () -> Unit, modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Spacer(Modifier.height(12.dp))
+            TextButton(onClick = onRestore) { Text(stringResource(R.string.restore_onboarding)) }
             TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
                 Text(stringResource(R.string.boards_intro_dismiss))
             }

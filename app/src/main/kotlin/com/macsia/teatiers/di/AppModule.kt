@@ -13,6 +13,7 @@ import coil3.ImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.macsia.teatiers.data.db.CatalogDao
+import com.macsia.teatiers.data.db.MIGRATION_6_7
 import com.macsia.teatiers.data.db.MIGRATION_7_8
 import com.macsia.teatiers.data.db.MIGRATION_8_9
 import com.macsia.teatiers.data.db.TeaDao
@@ -44,30 +45,20 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object AppModule {
 
-    /**
-     * Schemas v1–v6 only ever held pre-launch mock data (owner decision 2026-06-23), so a launch
-     * upgrade from any of them is a one-time destructive reset + reseed. v7 is the durable public
-     * baseline: restricting destructive fallback to these pre-v7 versions means v7-and-newer data is
-     * NEVER silently dropped — a missing `Migration(7, N)` throws instead. Guarded by
-     * TeaDatabaseMigrationTest so a stray blanket fallback can't regress it.
-     */
+    // v6 shipped in 0.1.0 and may contain a real collection.
     @VisibleForTesting
-    internal val DESTRUCTIVE_RESET_FROM = intArrayOf(1, 2, 3, 4, 5, 6)
+    internal val DESTRUCTIVE_RESET_FROM = intArrayOf(1, 2, 3, 4, 5)
 
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): TeaDatabase =
         Room.databaseBuilder(context, TeaDatabase::class.java, "teatiers.db")
             .apply {
-                // v6→v7 (tea/sample split, #132) is the ONE-TIME destructive reset for the pre-launch
-                // mock collection (no `Migration(6,7)`; the SampleBoardProvider reseeds). Scoping the
-                // fallback to the pre-v7 versions is the data-loss guard: from v7 on (real users), a
-                // missing `Migration(7, N)` fails loudly instead of silently wiping.
                 fallbackToDestructiveMigrationFrom(dropAllTables = true, *DESTRUCTIVE_RESET_FROM)
                 // v7→v8 (catalog dual-key, #137-C2): the first real lossless migration off the v7
                 // baseline — additive `catalog_refs.catalogPublicId`. v8→v9 (R4-F-1): additive
                 // `createdAtEpochMs` on tea_samples + boards. Every future bump adds one here.
-                addMigrations(MIGRATION_7_8, MIGRATION_8_9)
+                addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 // "tables were dropped" mark for the out-of-Room wipe sentinel (#111). Stored outside
                 // Room so the wiping migration can't erase its own evidence.
                 addCallback(object : RoomDatabase.Callback() {

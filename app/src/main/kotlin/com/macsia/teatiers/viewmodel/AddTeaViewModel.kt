@@ -344,7 +344,10 @@ class AddTeaViewModel @Inject constructor(
                         eventHost.emit(ShowSnackbar(R.string.ocr_no_text))
                         _scan.value = ScanUiState.Idle
                     } else {
-                        _scan.value = ScanUiState.Review(result.corrected)
+                        val suggestions = if (_editingTeaId.value == null) {
+                            catalogRepository.suggestNames(result.text, result.corrected)
+                        } else emptyList()
+                        _scan.value = ScanUiState.Review(result.corrected, suggestions)
                     }
                 OcrResult.Offline -> failScan(R.string.ocr_offline)
                 OcrResult.TooLarge -> failScan(R.string.ocr_image_too_large)

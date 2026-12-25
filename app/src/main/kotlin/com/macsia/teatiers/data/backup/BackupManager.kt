@@ -52,6 +52,8 @@ private const val SAFETY_FILE = "pre-import.zip"
  */
 internal const val MAX_ARCHIVE_BYTES = 200L * 1024 * 1024
 
+data class CollectionCounts(val teas: Int, val notes: Int, val photos: Int, val boards: Int)
+
 /** Outcome of an export/import, mapped to a user message by the ViewModel. */
 sealed interface BackupResult {
     data class Exported(val teaCount: Int) : BackupResult
@@ -93,6 +95,11 @@ class BackupManager @Inject constructor(
 ) {
     // A background snapshot must finish reading photos before a restore can reconcile them.
     private val snapshotLock = Mutex()
+
+    internal suspend fun collectionCounts(): CollectionCounts = withContext(Dispatchers.IO) {
+        val rows = dao.exportSnapshot()
+        CollectionCounts(rows.teas.size, rows.teas.count { !it.notes.isNullOrEmpty() }, rows.photos.size, rows.boards.size)
+    }
 
     internal suspend fun <T> withSnapshot(consume: suspend (File, Int) -> T): T = withContext(Dispatchers.IO) {
         val file = File.createTempFile("snapshot-", ".zip", context.cacheDir)
@@ -243,6 +250,8 @@ class BackupManager @Inject constructor(
             // clobbers an earlier one (finding #14B). Skipped when restoring that very snapshot.
             val stageOutcome = if (protect) stageSafetyBackup() else SafetyStageOutcome.Skipped
 
+            if (stageOutcome == SafetyStageOutcome.Failed) return BackupResult.Failed
+
             // Apply. Stream each staged photo into the live store, then swap the DB.
             for (name in declared) {
                 val src = extracted.photoFiles.getValue(name)
@@ -253,7 +262,7 @@ class BackupManager @Inject constructor(
             val entities = bundle.toSeedEntities(restoredPaths)
             dao.replaceAll(entities)
             imported = true
-            if (stageOutcome == SafetyStageOutcome.Staged) commitSafetyBackup()
+            val undoUnavailable = stageOutcome == SafetyStageOutcome.Staged && !commitSafetyBackup()
             // A destructive replace-all orphans every photo file the *old* corpus referenced. Sweep
             // them now, keeping exactly the files the freshly-imported rows point at (review
             // 2026-06-18). Best-effort: the DB is already restored, so a sweep failure must not fail
@@ -264,7 +273,7 @@ class BackupManager @Inject constructor(
             // UX-P1-2: a restore whose safety snapshot failed to write must not report the same success
             // as one with a working undo — the caller tells the user their "undo my last restore" net
             // is missing this time, instead of silently pretending it's there.
-            BackupResult.Imported(entities.teas.size, undoUnavailable = stageOutcome == SafetyStageOutcome.Failed)
+            BackupResult.Imported(entities.teas.size, undoUnavailable = undoUnavailable)
         } catch (e: Exception) {
             Log.w(TAG, "Import write failed", e)
             BackupResult.Failed
@@ -278,23 +287,16 @@ class BackupManager @Inject constructor(
         }
     }
 
-    /**
-     * Snapshots the CURRENT corpus to [safetyTmpFile] right before a destructive restore. [Skipped]
-     * when the DB holds no teas — nothing to protect, and so a previous, meaningful safety copy is not
-     * clobbered by an empty one; this is NOT a failure and must not warn the user. [Failed] (UX-P1-2)
-     * means the write itself broke (disk full/IO) — the restore still proceeds (this is a best-effort
-     * safety net, never a blocker), but the caller must tell the user their undo net is missing this
-     * time rather than silently proceeding as if [Staged]. The snapshot is only promoted to the live
-     * undo by [commitSafetyBackup] once the restore actually succeeds.
-     */
+    // A restore must leave existing data intact when the safety copy cannot be written.
     private suspend fun stageSafetyBackup(): SafetyStageOutcome {
-        if (dao.teaCount() == 0) return SafetyStageOutcome.Skipped
+        if (dao.teaCount() == 0 && dao.boardCount() == 0) return SafetyStageOutcome.Skipped
         return runCatching {
             safetyTmpFile.parentFile?.mkdirs()
-            FileOutputStream(safetyTmpFile).use { writeArchive(it) }
+            FileOutputStream(safetyTmpFile).use { writeArchive(it, strict = true) }
+            check(safetyTmpFile.length() <= MAX_ARCHIVE_BYTES)
             SafetyStageOutcome.Staged
         }.getOrElse {
-            Log.w(TAG, "Pre-import safety backup failed; restore proceeds without an undo", it)
+            Log.w(TAG, "Pre-import safety backup failed; restore cancelled", it)
             SafetyStageOutcome.Failed
         }
     }
@@ -306,13 +308,11 @@ class BackupManager @Inject constructor(
      * crash mid-write can't leave a half-zip the undo would reject. Called only after the destructive
      * swap succeeds, so the undo always reflects a restore that really happened.
      */
-    private fun commitSafetyBackup() {
-        if (!safetyTmpFile.renameTo(safetyBackupFile)) {
-            runCatching {
-                safetyTmpFile.copyTo(safetyBackupFile, overwrite = true)
-                safetyTmpFile.delete()
-            }.onFailure { Log.w(TAG, "Could not commit safety backup", it) }
-        }
+    private fun commitSafetyBackup(): Boolean {
+        if (safetyTmpFile.renameTo(safetyBackupFile)) return true
+        // Never offer an unrelated previous undo after a successful import.
+        safetyBackupFile.delete()
+        return false
     }
 
     /** Serializes the current DB + bundles photo files into [out]; returns the exported tea count. */

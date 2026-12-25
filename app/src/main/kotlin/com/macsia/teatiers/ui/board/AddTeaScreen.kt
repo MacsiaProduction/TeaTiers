@@ -724,7 +724,13 @@ fun AddTeaScreen(
             onDismissRequest = viewModel::cancelScan,
             title = { Text(stringResource(R.string.ocr_review_title)) },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (!isEdit && review.suggestions.isNotEmpty()) {
+                        Text(stringResource(R.string.ocr_suggestions), style = MaterialTheme.typography.titleSmall)
+                        review.suggestions.forEach { name ->
+                            TextButton(onClick = { edited = name }) { Text(name) }
+                        }
+                    }
                     Text(
                         text = stringResource(R.string.ocr_review_hint),
                         style = MaterialTheme.typography.bodySmall,

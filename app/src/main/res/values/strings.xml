@@ -50,7 +50,7 @@
 
     <!-- My teas: cross-board collection view (decisions.md #27). -->
     <string name="my_teas_title">Мои чаи</string>
-    <string name="my_teas_search_hint">Поиск по названию</string>
+    <string name="my_teas_search_hint">Поиск по названию, заметкам и продавцу</string>
     <string name="my_teas_empty_title">Здесь будут все ваши чаи</string>
     <string name="my_teas_empty_hint">Добавьте чай на любую подборку — он появится здесь.</string>
     <string name="my_teas_none_found">Ничего не найдено</string>
@@ -94,10 +94,19 @@
     <string name="backup_disconnect">Отозвать доступ устройства</string>
     <string name="backup_disconnect_hint">Копии останутся на сервере. Для повторного подключения понадобится новый код.</string>
     <string name="backup_disconnected">Доступ устройства отозван</string>
-    <string name="backup_rest_remote">Восстановить последнюю копию с сервера</string>
+    <string name="backup_history">История копий и восстановление</string>
+    <string name="backup_checked">Сверено с сервером · %1$s</string>
+    <string name="backup_current_summary">Сейчас на устройстве · чаёв %1$d · заметок %2$d · фото %3$d · досок %4$d</string>
+    <string name="backup_latest">Последняя · %1$s</string>
+    <string name="backup_summary">Чаёв %1$d · заметок %2$d · фото %3$d · досок %4$d · %5$s</string>
+    <string name="backup_conflict">На сервере другая версия. Откройте историю и выберите, какую коллекцию сохранить.</string>
+    <string name="backup_keep_local">Сохранить мою коллекцию</string>
+    <string name="backup_replace_hint">Эта серверная копия останется в истории. Данные устройства станут последней версией. Самая старая из семи копий может быть удалена.</string>
+    <string name="backup_restore_hint">Выбранная копия заменит всю коллекцию. Текущие данные можно будет вернуть в настройках. Автосохранение отключится до повторного включения.</string>
+    <string name="backup_open_bot">Открыть бота в Telegram</string>
     <string name="backup_rest_title">Заменить коллекцию копией с сервера?</string>
     <string name="backup_schedule">Автосохранение</string>
-    <string name="backup_schedule_hint">На личный сервер примерно каждые 6 часов. Android может отложить запуск.</string>
+    <string name="backup_schedule_hint">После изменений и примерно каждые 6 часов. Одинаковые копии пропускаются. Android может отложить запуск.</string>
     <string name="backup_auto_on">Автосохранение включено</string>
     <string name="backup_auto_off">Автосохранение выключено</string>
     <string name="backup_save_now">Создать копию сейчас</string>
@@ -362,6 +371,9 @@
     <string name="catalog_detail_use">Использовать этот чай</string>
     <string name="catalog_detail_read_full">Читать полностью</string>
     <string name="catalog_detail_read_less">Свернуть</string>
+    <string name="catalog_cached_detail">Сохранённая карточка · без сети. Сведения могли измениться.</string>
+    <string name="ocr_suggestions">Возможно, это</string>
+    <string name="restore_onboarding">У меня есть резервная копия</string>
     <string name="catalog_detail_offline">Нет соединения. Не удалось загрузить чай.</string>
     <string name="catalog_detail_error">Не удалось загрузить чай. Попробуйте позже.</string>
     <!-- UX-P1-6: distinct from catalog_detail_error so a 429 doesn't read as a generic server fault. -->

@@ -121,6 +121,23 @@ android {
     // MigrationTestHelper can open the v6 baseline and validate future v6→vN upgrades (#130 / P1-4).
     // Debug-only keeps them out of the released (release-variant) APK. The unit-test source set's own
     // assets are NOT merged for local tests in AGP 9, so `test` here would silently find nothing.
+    // A private build is opt-in. The local overlay contains only the stand CA and TLS policy.
+    providers.gradleProperty("privateTlsDir").orNull?.let { dir ->
+        val overlay = file(dir)
+        val catalog = URI(providers.gradleProperty("catalogBaseUrl").get())
+        val backup = URI(providers.gradleProperty("backupBaseUrl").get())
+        require(catalog.scheme == "https" && catalog.host != null && catalog.host == backup.host &&
+            catalog.port == backup.port && catalog.userInfo == null && catalog.path.endsWith("/") &&
+            catalog.query == null && catalog.fragment == null)
+        require(overlay.resolve("res/raw/stand.crt").isFile && overlay.resolve("res/xml/stand_security.xml").isFile)
+        listOf("debug", "release").forEach { variant ->
+            sourceSets.getByName(variant).apply {
+                manifest.srcFile(overlay.resolve("AndroidManifest.xml"))
+                res.srcDir(overlay.resolve("res"))
+            }
+        }
+    }
+
     sourceSets.getByName("debug").assets.srcDir(layout.projectDirectory.dir("schemas"))
 }
 
@@ -136,6 +153,7 @@ ksp {
 }
 
 dependencies {
+    implementation(libs.work.runtime)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -185,6 +203,8 @@ dependencies {
     ksp(libs.kotlin.metadata.jvm)
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
 
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)

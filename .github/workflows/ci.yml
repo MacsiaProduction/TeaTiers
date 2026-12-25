@@ -13,6 +13,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  device-backups:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -B -m unittest -v
+        working-directory: deploy/device_backup
+
   server:
     name: server (JDK 21)
     runs-on: ubuntu-latest

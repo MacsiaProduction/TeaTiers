@@ -6,6 +6,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.macsia.teatiers.R
 import com.macsia.teatiers.data.backup.AccessDenied
+import com.macsia.teatiers.data.backup.BackupConflict
+import com.macsia.teatiers.data.backup.CollectionCounts
+import com.macsia.teatiers.data.backup.SnapshotInfo
 import com.macsia.teatiers.data.backup.BackupArchive
 import com.macsia.teatiers.data.backup.BackupManager
 import com.macsia.teatiers.data.backup.BackupResult
@@ -43,6 +46,23 @@ class BackupViewModel @Inject constructor(
 
     val settings get() = scheduled.settings
 
+    private val _counts = MutableStateFlow<CollectionCounts?>(null)
+    val counts = _counts.asStateFlow()
+    private val _history = MutableStateFlow<List<SnapshotInfo>?>(null)
+    val history = _history.asStateFlow()
+
+    fun refreshHistory() = guardedBusy {
+        _history.value = null
+        try {
+            _counts.value = backupManager.collectionCounts()
+            _history.value = scheduled.history()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            channel.trySend(BackupEvent.Message(if (e is AccessDenied) R.string.backup_access_denied else R.string.backup_operation_failed))
+        }
+    }
+
     fun toggleAuto(enabled: Boolean) = operation {
         scheduled.setAutomatic(enabled)
         if (enabled) R.string.backup_auto_on else R.string.backup_auto_off
@@ -55,16 +75,18 @@ class BackupViewModel @Inject constructor(
 
     fun disconnect() = operation {
         scheduled.disconnect()
+        _history.value = null
         R.string.backup_disconnected
     }
 
-    fun saveNow() = operation {
-        scheduled.save(background = false)
+    fun saveNow(confirmedHead: String?) = operation {
+        scheduled.save(background = false, confirmedHead = confirmedHead)
+        _history.value = null
         R.string.backup_export_done
     }
 
-    fun restoreServer() = operation {
-        val result = scheduled.restore()
+    fun restoreServer(version: SnapshotInfo) = operation {
+        val result = scheduled.restore(version)
         _safetyBackupAvailable.value = backupManager.hasSafetyBackup()
         resumeEnrichmentAfter(result)
         result.messageRes(BackupOp.IMPORT)
@@ -77,6 +99,9 @@ class BackupViewModel @Inject constructor(
             throw e
         } catch (_: AccessDenied) {
             R.string.backup_access_denied
+        } catch (_: BackupConflict) {
+            _history.value = null
+            R.string.backup_conflict
         } catch (_: MissingBackup) {
             R.string.backup_none_remote
         } catch (_: EmptyCollection) {

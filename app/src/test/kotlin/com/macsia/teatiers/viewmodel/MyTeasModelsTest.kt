@@ -19,6 +19,12 @@ class MyTeasModelsTest {
         nameZh: String? = null,
     ) = Tea(id = id, nameRu = nameRu, nameEn = nameEn, pinyin = pinyin, nameZh = nameZh, type = type)
 
+    @Test
+    fun `find tea by phrase in private notes`() {
+        val sample = tea("1", "Дянь Хун").copy(notes = "Снова почувствовал мёд и орехи")
+        assertEquals(listOf(sample), filterMyTeas(listOf(sample), "МЁД И ОРЕХИ", null, MyTeasSortOption.NAME))
+    }
+
     private fun board(id: String, tray: List<Tea>) = Board(
         id = id,
         name = id,

@@ -84,6 +84,7 @@ class AddTeaViewModelTest {
         coEvery { catalogRepository.search(any(), any(), any()) } returns
             CatalogSearchResult.Loaded(emptyList(), fromCache = false)
         // Default: the image reader yields some bytes; scan tests override the repo's OCR outcome.
+        coEvery { catalogRepository.suggestNames(any(), any()) } returns emptyList()
         coEvery { imageReader.read(any()) } returns byteArrayOf(1, 2, 3)
     }
 
@@ -1013,6 +1014,21 @@ class AddTeaViewModelTest {
             confidence = null,
         ),
     )
+
+    @Test
+    fun `label candidates use the offline catalog and never send unreviewed text`() = runTest {
+        val options = listOf(catalogTea(1, ru = "Лунцзин"), catalogTea(2, ru = "Грузинский чай"))
+        val label = "Зелёный чай Лунц3ин 2025"
+        val names = com.macsia.teatiers.data.repository.labelSuggestions(label, label, options)
+        assertEquals(listOf("Лунцзин"), names)
+        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized(label, label)
+        coEvery { catalogRepository.suggestNames(label, label) } returns names
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.scanLabel(mockk())
+        advanceUntilIdle()
+        assertEquals(names, (vm.scan.value as ScanUiState.Review).suggestions)
+        coVerify(exactly = 0) { catalogRepository.search(any(), any(), any()) }
+    }
 
     @Test
     fun `search uses only reviewed text and preserves the draft`() = runTest {

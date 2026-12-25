@@ -22,14 +22,9 @@ import androidx.room.migration.Migration
  *
  * **v7 (tea/sample split, decision #132):** `teas` → [TeaSampleEntity] (`tea_samples`); the canonical
  * catalog identity moves to [CatalogRefEntity] (`catalog_refs`); the v6 `UNIQUE(catalogTeaId)` is gone
- * so many samples may share one ref (P1-1), and `nameRu` is nullable (P1-2). **No `Migration(6,7)`:**
- * per owner decision (2026-06-23) the existing collection is mock data, so v6→v7 is a one-time
- * *destructive* reset + reseed ([com.macsia.teatiers.di.AppModule] enables `fallbackToDestructiveMigration`
- * in release for this bump) rather than a lossless migration. v7 is the new schema baseline; once a
- * real collection lands, the next bump goes back to an explicit `Migration(7, N)` + a test.
+ * so many samples may share one ref (P1-1), and `nameRu` is nullable (P1-2). See [MIGRATION_6_7].
  *
- * **v8 (catalog dual-key, #137-C2):** the FIRST lossless migration since v7 became the durable
- * baseline. Adds the nullable `catalog_refs.catalogPublicId` (the durable server UUID) next to the
+ * **v8 (catalog dual-key, #137-C2):** Adds the nullable `catalog_refs.catalogPublicId` (the durable server UUID) next to the
  * legacy Long `id` — additive, no data touched. See [MIGRATION_7_8]; proved lossless by
  * TeaDatabaseMigrationTest.
  *

@@ -1,6 +1,7 @@
 package com.macsia.teatiers
 
 import android.app.Application
+import com.macsia.teatiers.data.backup.BackupEntry
 import android.content.Context
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -49,6 +50,12 @@ class TeaTiersApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // Retire the pre-WorkManager persistent JobScheduler id on in-place upgrades.
+        getSystemService(android.app.job.JobScheduler::class.java)?.cancel(11403)
+        if (BuildConfig.BACKUP_BASE_URL.isNotEmpty()) {
+            val entry = EntryPointAccessors.fromApplication(this, BackupEntry::class.java)
+            entry.jobs().observe(entry)
+        }
         // Hilt has injected by now; pull the sentinel via an entry point (the Application can't be
         // member-injected) and run the wipe check off the main thread. No-op unless the user opted in.
         EntryPointAccessors.fromApplication(this, DiagnosticsEntryPoint::class.java)
