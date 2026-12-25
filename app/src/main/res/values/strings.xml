@@ -45,8 +45,8 @@
     <string name="add_tea_catalog_applied">Заполнено из каталога.</string>
     <string name="add_tea_duplicate_name_hint">Такой чай уже есть — будет добавлен как новый образец.</string>
 
-    <!-- A11y for the boards list summary card (polish, lane 4). %1$s name, %2$d count, %3$s plural unit. -->
-    <string name="a11y_board_summary">Подборка %1$s, %2$d %3$s</string>
+    <!-- A11y for the boards list summary card (polish, lane 4). %1$s name, %2$s formatted count including the unit. -->
+    <string name="a11y_board_summary">Подборка %1$s, %2$s</string>
 
     <!-- My teas: cross-board collection view (decisions.md #27). -->
     <string name="my_teas_title">Мои чаи</string>
@@ -293,8 +293,11 @@
     <string name="ocr_cancel_scan">Отменить распознавание</string>
     <string name="ocr_recognizing_slow_hint">Это может занять до минуты…</string>
     <string name="ocr_review_title">Проверьте распознанный текст</string>
-    <string name="ocr_review_hint">Отредактируйте текст перед добавлением в описание упаковки. Фото не сохраняется.</string>
-    <string name="ocr_use">Использовать</string>
+    <string name="ocr_photo_privacy">Для распознавания фото отправляется на сервер. Сервер не сохраняет снимок.</string>
+    <string name="ocr_review_hint">Для поиска оставьте только название чая. Для описания можно использовать весь текст.</string>
+    <string name="ocr_search">Найти в каталоге</string>
+    <string name="catalog_search_limit">Для поиска сократите название до %1$d символов.</string>
+    <string name="ocr_use">В описание</string>
     <string name="ocr_no_text">Не удалось разобрать текст на фото. Попробуйте снимок поближе и при хорошем свете.</string>
     <string name="ocr_error">Не удалось распознать текст. Попробуйте ещё раз.</string>
     <string name="ocr_offline">Нет сети — распознавание недоступно. Попробуйте позже.</string>

@@ -168,6 +168,7 @@ class BrowseCatalogViewModel @Inject constructor(
             combine(_query.map { it.trim() }.distinctUntilChanged(), _typeFilter) { q, type -> q to type }
                 .debounce { (q, _) -> if (isSearchableQuery(q)) CATALOG_SEARCH_DEBOUNCE_MS else 0L }
                 .collectLatest { (q, _) ->
+                    if (exceedsCatalogLimit(q)) return@collectLatest
                     if (isSearchableQuery(q)) runSearch(q) else loadFirstPageSuspending()
                 }
         }
@@ -268,6 +269,7 @@ class BrowseCatalogViewModel @Inject constructor(
         val q = _query.value.trim()
         val current = _state.value
         when {
+            exceedsCatalogLimit(q) -> return
             isSearchableQuery(q) -> viewModelScope.launch { runSearch(q) }
             current is BrowseCatalogUiState.Loaded && current.appendFailed -> {
                 _state.value = current.copy(appendFailed = false)

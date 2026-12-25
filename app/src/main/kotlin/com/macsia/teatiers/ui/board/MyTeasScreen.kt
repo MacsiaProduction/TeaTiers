@@ -47,7 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -224,7 +223,7 @@ private fun SortMenuItem(label: String, selected: Boolean, onClick: () -> Unit) 
 private fun MyTeaRow(item: MyTeaItem, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val tea = item.tea
     val boardText = if (item.boardCount > 0) {
-        pluralStringResource(R.plurals.my_tea_board_count, item.boardCount, item.boardCount)
+        boardQuantity(R.plurals.my_tea_board_count, item.boardCount, item.boardCount)
     } else {
         stringResource(R.string.my_teas_no_board)
     }

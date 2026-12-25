@@ -50,7 +50,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -237,10 +236,10 @@ private fun BoardSummaryCard(
     onDelete: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val countText = pluralStringResource(R.plurals.tea_count, summary.teaCount, summary.teaCount)
+    val countText = boardQuantity(R.plurals.tea_count, summary.teaCount, summary.teaCount)
     // The tappable area (title + count + swatches) is one merged TalkBack node that opens the board;
     // the trailing overflow is a separate "more options" button (delete lives there).
-    val a11yLabel = stringResource(R.string.a11y_board_summary, summary.name, summary.teaCount, countText)
+    val a11yLabel = stringResource(R.string.a11y_board_summary, summary.name, countText)
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,

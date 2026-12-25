@@ -59,6 +59,23 @@ class BrowseCatalogViewModelTest {
     )
 
     @Test
+    fun `long pasted labels do not reach the server and shortening resumes search`() = runTest {
+        coEvery { catalogRepository.browse(any(), any(), any()) } returns
+            CatalogBrowseResult.Loaded(emptyList(), nextCursor = null)
+        coEvery { catalogRepository.search("Assam", any(), any()) } returns
+            CatalogSearchResult.Loaded(listOf(tea(11, "Assam")), fromCache = false)
+        val vm = BrowseCatalogViewModel(catalogRepository, boardRepository)
+        advanceUntilIdle()
+        vm.setQuery("x".repeat(101))
+        advanceUntilIdle()
+        coVerify(exactly = 0) { catalogRepository.search(any(), any(), any()) }
+        coVerify(exactly = 1) { catalogRepository.browse(any(), any(), any()) }
+        vm.setQuery("Assam")
+        advanceUntilIdle()
+        coVerify(exactly = 1) { catalogRepository.search("Assam", any(), any()) }
+    }
+
+    @Test
     fun `loads the first page on init and keeps the cursor for more`() = runTest {
         coEvery { catalogRepository.browse(any(), any(), any()) } returns
             CatalogBrowseResult.Loaded(listOf(tea(1, "А"), tea(2, "Б")), nextCursor = 5L)

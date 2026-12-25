@@ -85,6 +85,9 @@ import com.macsia.teatiers.ui.components.SourceChooserDialog
 import com.macsia.teatiers.ui.components.TypeChip
 import com.macsia.teatiers.viewmodel.AddTeaViewModel
 import com.macsia.teatiers.viewmodel.CatalogSearchUiState
+import com.macsia.teatiers.viewmodel.MAX_CATALOG_QUERY_LEN
+import com.macsia.teatiers.viewmodel.exceedsCatalogLimit
+import com.macsia.teatiers.viewmodel.isSearchableQuery
 import com.macsia.teatiers.viewmodel.CollectUiEvents
 import com.macsia.teatiers.viewmodel.ExtendedRateDimensions
 import com.macsia.teatiers.viewmodel.PurchaseDraft
@@ -150,6 +153,7 @@ fun AddTeaScreen(
     // silently re-open a section the user just closed (e.g. clear the fields, then type into one again).
     var sampleManuallyToggled by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val formScroll = rememberScrollState()
     val snackbarScope = rememberCoroutineScope()
     // Resolved here (composable scope, not via LocalContext.current.getString in the callback below —
     // that reads stale on a config change, Compose lint LocalContextGetResourceValueCall) so the
@@ -281,7 +285,7 @@ fun AddTeaScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(formScroll)
                 .imePadding()
                 .padding(horizontal = ScreenInset, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -298,6 +302,43 @@ fun AddTeaScreen(
             // Catalog search (M3): add mode only. Editing an existing tea is local-only, so the
             // catalog box would just be noise there. Picking a result prefills the fields below.
             if (!isEdit) {
+                val recognizing = scanState is ScanUiState.Recognizing
+                // UX3-P2-21: recognition can take 10-60s; surface a reassurance after a few seconds so
+                // it doesn't read as frozen. Reset whenever the Recognizing state flips.
+                var scanSlowHint by remember { mutableStateOf(false) }
+                LaunchedEffect(recognizing) {
+                    scanSlowHint = false
+                    if (recognizing) {
+                        delay(SCAN_SLOW_HINT_MS)
+                        scanSlowHint = true
+                    }
+                }
+                // UX3-P1-6: while recognizing the button doubles as a Cancel — previously it was merely
+                // disabled and the only exit (system back) didn't stop the in-flight request.
+                OutlinedButton(
+                    onClick = { if (recognizing) viewModel.cancelScan() else showScanChooser = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (recognizing) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.ocr_cancel_scan))
+                    } else {
+                        Text(stringResource(R.string.ocr_scan_label))
+                    }
+                }
+                if (recognizing && scanSlowHint) {
+                    Text(
+                        text = stringResource(R.string.ocr_recognizing_slow_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.ocr_photo_privacy),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 CatalogSearchField(
                     query = catalogQuery,
                     state = catalogSearch,
@@ -568,38 +609,6 @@ fun AddTeaScreen(
             // sent once with background enrichment to sharpen the flavor profile. Hard-capped to the
             // server limit; the hint states it is sent for enrichment and not stored in the catalog.
             if (!isEdit) {
-                val recognizing = scanState is ScanUiState.Recognizing
-                // UX3-P2-21: recognition can take 10-60s; surface a reassurance after a few seconds so
-                // it doesn't read as frozen. Reset whenever the Recognizing state flips.
-                var scanSlowHint by remember { mutableStateOf(false) }
-                LaunchedEffect(recognizing) {
-                    scanSlowHint = false
-                    if (recognizing) {
-                        delay(SCAN_SLOW_HINT_MS)
-                        scanSlowHint = true
-                    }
-                }
-                // UX3-P1-6: while recognizing the button doubles as a Cancel — previously it was merely
-                // disabled and the only exit (system back) didn't stop the in-flight request.
-                OutlinedButton(
-                    onClick = { if (recognizing) viewModel.cancelScan() else showScanChooser = true },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (recognizing) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.ocr_cancel_scan))
-                    } else {
-                        Text(stringResource(R.string.ocr_scan_label))
-                    }
-                }
-                if (recognizing && scanSlowHint) {
-                    Text(
-                        text = stringResource(R.string.ocr_recognizing_slow_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
                 OutlinedTextField(
                     value = form.sourceText,
                     onValueChange = { v ->
@@ -710,7 +719,7 @@ fun AddTeaScreen(
     }
 
     (scanState as? ScanUiState.Review)?.let { review ->
-        var edited by remember(review.text) { mutableStateOf(review.text) }
+        var edited by rememberSaveable(review.text) { mutableStateOf(review.text) }
         AlertDialog(
             onDismissRequest = viewModel::cancelScan,
             title = { Text(stringResource(R.string.ocr_review_title)) },
@@ -725,13 +734,30 @@ fun AddTeaScreen(
                     OutlinedTextField(
                         value = edited,
                         onValueChange = { edited = it.take(SourceTextMaxLength) },
-                        minLines = 4,
+                        minLines = 2,
+                        maxLines = 5,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (exceedsCatalogLimit(edited)) {
+                        Text(
+                            text = stringResource(R.string.catalog_search_limit, MAX_CATALOG_QUERY_LEN),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    OutlinedButton(
+                        enabled = isSearchableQuery(edited.trim()),
+                        onClick = {
+                            if (viewModel.searchScannedName(edited)) {
+                                focusManager.clearFocus()
+                                snackbarScope.launch { formScroll.scrollTo(0) }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.ocr_search)) }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { viewModel.applyScannedText(edited) }) {
+                TextButton(enabled = edited.isNotBlank(), onClick = { viewModel.applyScannedText(edited) }) {
                     Text(stringResource(R.string.ocr_use))
                 }
             },
@@ -889,9 +915,16 @@ private fun CatalogSearchField(
                     }
                 }
             },
-            supportingText = { Text(stringResource(R.string.catalog_search_hint)) },
+            isError = exceedsCatalogLimit(query),
+            supportingText = {
+                Text(
+                    if (exceedsCatalogLimit(query)) stringResource(R.string.catalog_search_limit, MAX_CATALOG_QUERY_LEN)
+                    else stringResource(R.string.catalog_search_hint),
+                )
+            },
             modifier = Modifier.fillMaxWidth(),
         )
+        if (exceedsCatalogLimit(query)) return@Column
         when (state) {
             CatalogSearchUiState.Idle -> Unit
             CatalogSearchUiState.Loading ->

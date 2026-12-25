@@ -63,6 +63,8 @@ import com.macsia.teatiers.ui.components.BoardChoice
 import com.macsia.teatiers.ui.components.BoardPickerDialog
 import com.macsia.teatiers.ui.components.TypeChip
 import com.macsia.teatiers.viewmodel.BrowseCatalogUiState
+import com.macsia.teatiers.viewmodel.MAX_CATALOG_QUERY_LEN
+import com.macsia.teatiers.viewmodel.exceedsCatalogLimit
 import com.macsia.teatiers.viewmodel.BrowseCatalogViewModel
 
 /** Load the next page once the user scrolls within this many items of the end. */
@@ -115,7 +117,13 @@ fun BrowseCatalogScreen(
                 label = { Text(stringResource(R.string.catalog_search_label)) },
                 // R4-JRN-2: name what this screen IS — a shared catalog, not the user's own collection —
                 // which a first-time user otherwise can't tell apart from My Teas.
-                supportingText = { Text(stringResource(R.string.browse_catalog_search_hint)) },
+                isError = exceedsCatalogLimit(query),
+                supportingText = {
+                    Text(
+                        if (exceedsCatalogLimit(query)) stringResource(R.string.catalog_search_limit, MAX_CATALOG_QUERY_LEN)
+                        else stringResource(R.string.browse_catalog_search_hint),
+                    )
+                },
                 singleLine = true,
                 // Search is live/debounced; the IME action just collapses the keyboard (audit).
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -130,6 +138,7 @@ fun BrowseCatalogScreen(
                 },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )
+            if (exceedsCatalogLimit(query)) return@Column
             // UX-F-1: type-filter chips, populated from the catalog's own facets — no scrolling
             // through pages first just to discover which types exist.
             if (availableTypes.isNotEmpty()) {

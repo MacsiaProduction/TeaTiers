@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -88,7 +89,7 @@ class AddTeaViewModel @Inject constructor(
     private var pristineForm = AddTeaForm()
     fun isDirty(): Boolean = _form.value != pristineForm || _draftPhotos.value.isNotEmpty()
 
-    /** "Scan packaging" flow (slice 3): Idle → Recognizing → Review(text) → applied to sourceText. */
+    /** "Scan packaging" flow (slice 3): Idle → Recognizing → Review(text) → description or catalog search. */
     private val _scan = MutableStateFlow<ScanUiState>(ScanUiState.Idle)
     val scan: StateFlow<ScanUiState> = _scan.asStateFlow()
 
@@ -103,17 +104,18 @@ class AddTeaViewModel @Inject constructor(
     private val _catalogQuery = MutableStateFlow("")
     val catalogQuery: StateFlow<String> = _catalogQuery.asStateFlow()
 
-    @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+    @OptIn(ExperimentalCoroutinesApi::class)
     val catalogSearch: StateFlow<CatalogSearchUiState> = _catalogQuery
         .map { it.trim() }
         .distinctUntilChanged()
-        .debounce { query -> if (query.isEmpty()) 0L else CATALOG_SEARCH_DEBOUNCE_MS }
         .flatMapLatest { query ->
             if (!isSearchableQuery(query)) {
                 flowOf<CatalogSearchUiState>(CatalogSearchUiState.Idle)
             } else {
                 flow {
                     emit(CatalogSearchUiState.Loading)
+                    // Cancel old results immediately, including when a scan replaces a typed query.
+                    delay(CATALOG_SEARCH_DEBOUNCE_MS)
                     emit(catalogRepository.search(query).toUiState())
                 }
             }
@@ -321,7 +323,7 @@ class AddTeaViewModel @Inject constructor(
     /**
      * Opt-in packaging scan (slice 3, decision #100): reads + downscales the picked/captured image,
      * sends it to the OCR sidecar, and — on success — surfaces the recognized text for the user to
-     * review/edit ([ScanUiState.Review]) before it becomes `sourceText`. Failures clear the spinner
+     * review/edit ([ScanUiState.Review]) before choosing search or description. Failures clear the spinner
      * and explain via a snackbar; the image is never persisted locally.
      */
     fun scanLabel(uri: Uri) {
@@ -398,6 +400,14 @@ class AddTeaViewModel @Inject constructor(
 
     fun setFlavor(dimension: FlavorDimension, intensity: Int) {
         _form.update { it.copy(flavors = it.flavors + (dimension to intensity)) }
+    }
+
+    /** Only the reviewed name goes to search. Keep the form and its dirty baseline intact. */
+    fun searchScannedName(text: String): Boolean {
+        if (_scan.value !is ScanUiState.Review || _editingTeaId.value != null || !isSearchableQuery(text.trim())) return false
+        onCatalogQuery(text.trim())
+        cancelScan()
+        return true
     }
 
     /** Updates the catalog search query; the [catalogSearch] flow debounces + runs the search. */

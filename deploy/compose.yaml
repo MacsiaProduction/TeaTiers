@@ -117,7 +117,7 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8099/health',timeout=2).status==200 else 1)"
+        - "import json,sys,urllib.request; sys.exit(0 if json.load(urllib.request.urlopen('http://localhost:8099/health',timeout=2)).get('status')=='ok' else 1)"
       interval: 15s
       timeout: 3s
       retries: 5

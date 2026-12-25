@@ -691,6 +691,9 @@ class AddTeaViewModelTest {
 
             viewModel.catalogSearch.test {
                 assertEquals(CatalogSearchUiState.Idle, awaitItem())
+                viewModel.onCatalogQuery("x".repeat(101))
+                advanceTimeBy(CATALOG_SEARCH_DEBOUNCE_MS + 1)
+                expectNoEvents()
                 viewModel.onCatalogQuery("л")
                 advanceTimeBy(CATALOG_SEARCH_DEBOUNCE_MS + 1)
                 expectNoEvents()
@@ -1010,6 +1013,39 @@ class AddTeaViewModelTest {
             confidence = null,
         ),
     )
+
+    @Test
+    fun `search uses only reviewed text and preserves the draft`() = runTest {
+        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized("Лунц3ин", "Лунц3ин")
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.update { it.copy(nameRu = "Мой чай", sourceText = "Описание", notes = "Заметка") }
+        val before = vm.form.value
+        vm.scanLabel(mockk())
+        advanceUntilIdle()
+        assertEquals("", vm.catalogQuery.value)
+        assertTrue(vm.searchScannedName("  Лунцзин  "))
+        assertEquals("Лунцзин", vm.catalogQuery.value)
+        assertEquals(before, vm.form.value)
+        assertEquals(ScanUiState.Idle, vm.scan.value)
+        assertFalse(vm.searchScannedName("Assam"))
+        assertEquals("Лунцзин", vm.catalogQuery.value)
+    }
+
+    @Test
+    fun `invalid scans keep review open and a single Han character is searchable`() = runTest {
+        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized("茶", "茶")
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.scanLabel(mockk())
+        advanceUntilIdle()
+        for (invalid in listOf(" ", "a", "x".repeat(101))) {
+            assertFalse(vm.searchScannedName(invalid))
+            assertTrue(vm.scan.value is ScanUiState.Review)
+            assertEquals("", vm.catalogQuery.value)
+        }
+        assertTrue(isSearchableQuery("x".repeat(100)))
+        assertTrue(vm.searchScannedName("茶"))
+        assertEquals("茶", vm.catalogQuery.value)
+    }
 
     @Test
     fun `scanLabel surfaces the corrected text for review`() = runTest {

@@ -29,9 +29,8 @@ android {
         versionName = "0.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Catalog API base URL (M3). Not a secret. Defaults to the live deploy; override per build
-        // with -PcatalogBaseUrl=... (e.g. http://10.0.2.2:8080/api/v1/ for a local server). A local
-        // cleartext (http) URL also needs a debug network-security-config; the default is HTTPS.
+        // Override the legacy endpoint with -PcatalogBaseUrl=https://<host>/api/v1/ per deployment.
+        // Keep private test addresses and certificates out of version control.
         val catalogBaseUrl = (project.findProperty("catalogBaseUrl") as? String)
             ?: "https://tea.macsia.fun/api/v1/"
         buildConfigField("String", "CATALOG_BASE_URL", "\"$catalogBaseUrl\"")
@@ -62,6 +61,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
@@ -149,7 +151,6 @@ dependencies {
 
     implementation(platform(libs.okhttp.bom))
     implementation(libs.okhttp)
-    implementation(libs.okhttp.logging.interceptor)
     implementation(libs.retrofit)
     implementation(libs.retrofit.converter.kotlinx.serialization)
 
