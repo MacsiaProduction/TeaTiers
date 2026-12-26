@@ -12,14 +12,17 @@ import kotlin.math.max
  * Shared image-normalisation used by both the OCR upload path ([AndroidImageReader], small target)
  * and the permanent photo store ([AndroidPhotoStore], larger target): decode [raw] with an
  * `inSampleSize` that lands near [maxDim], fold the EXIF orientation (rotation + any mirror) into the
- * pixels, downscale so the longest edge is <= [maxDim], and re-encode as JPEG at [quality].
+ * pixels, downscale so the longest edge is <= [maxDim], and re-encode as JPEG at [quality] or lossless PNG for small WebP labels.
  *
- * Re-encoding to JPEG also drops all EXIF metadata (including any GPS tag) — a privacy win the store
+ * Re-encoding also drops all EXIF metadata (including any GPS tag) — a privacy win the store
  * gets for free, matching what the OCR re-encode already did.
  *
  * Returns null if [raw] can't be decoded as an image (the caller decides whether to fall back).
  */
-internal fun decodeOrientDownscaleJpeg(raw: ByteArray, maxDim: Int, quality: Int): ByteArray? {
+internal fun decodeOrientDownscaleJpeg(raw: ByteArray, maxDim: Int, quality: Int): ByteArray? =
+    normalizePhoto(raw, maxDim, quality, preserveSmallWebp = false)
+
+internal fun normalizePhoto(raw: ByteArray, maxDim: Int, quality: Int, preserveSmallWebp: Boolean): ByteArray? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -32,10 +35,14 @@ internal fun decodeOrientDownscaleJpeg(raw: ByteArray, maxDim: Int, quality: Int
     // Matrix → a single output bitmap.
     val oriented = orientAndScale(decoded, raw, maxDim)
     return ByteArrayOutputStream().use { out ->
-        oriented.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        // Avoid a second lossy encode of fine print. Never upload the original metadata.
+        val lossless = preserveSmallWebp && bounds.outMimeType == "image/webp" &&
+            oriented.width.toLong() * oriented.height <= 1_000_000L
+        val format = if (lossless) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+        val success = oriented.compress(format, quality, out)
         if (oriented !== decoded) decoded.recycle()
         oriented.recycle()
-        out.toByteArray()
+        if (success) out.toByteArray() else null
     }
 }
 

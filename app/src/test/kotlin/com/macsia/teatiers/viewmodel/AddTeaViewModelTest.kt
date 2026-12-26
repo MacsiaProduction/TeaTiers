@@ -1022,7 +1022,7 @@ class AddTeaViewModelTest {
         val label = "Зелёный чай Лунц3ин 2025"
         val names = com.macsia.teatiers.data.repository.labelSuggestions(label, label, options)
         assertEquals(listOf("Лунцзин"), names)
-        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized(label, label)
+        coEvery { catalogRepository.ocr(any(), any()) } returns OcrResult.Recognized(label, label)
         coEvery { catalogRepository.suggestNames(label, label) } returns names
         val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
         vm.scanLabel(mockk())
@@ -1033,7 +1033,7 @@ class AddTeaViewModelTest {
 
     @Test
     fun `search uses only reviewed text and preserves the draft`() = runTest {
-        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized("Лунц3ин", "Лунц3ин")
+        coEvery { catalogRepository.ocr(any(), any()) } returns OcrResult.Recognized("Лунц3ин", "Лунц3ин")
         val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
         vm.update { it.copy(nameRu = "Мой чай", sourceText = "Описание", notes = "Заметка") }
         val before = vm.form.value
@@ -1050,7 +1050,7 @@ class AddTeaViewModelTest {
 
     @Test
     fun `invalid scans keep review open and a single Han character is searchable`() = runTest {
-        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized("茶", "茶")
+        coEvery { catalogRepository.ocr(any(), any()) } returns OcrResult.Recognized("茶", "茶")
         val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
         vm.scanLabel(mockk())
         advanceUntilIdle()
@@ -1067,7 +1067,7 @@ class AddTeaViewModelTest {
     @Test
     fun `review sends the edited sample to the normal save path once`() = runTest {
         val text = "Garden • Жасмин\n50 г · 25 пакетиков · 80–85 °C · 4–5 минут · 1 г на 100 мл\nЗелёный чай"
-        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized("raw", text)
+        coEvery { catalogRepository.ocr(any(), any()) } returns OcrResult.Recognized("raw", text)
         coEvery { repository.addTea(any(), any(), any()) } returns AddedTea("tea-1", created = true)
         val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
         vm.bind(boardId = "b")
@@ -1095,7 +1095,7 @@ class AddTeaViewModelTest {
     @Test
     fun `a Chinese scan uses the Chinese name field and is safe to cancel`() = runTest {
         val text = "春 • 金芽红茶\n100克\nTea"
-        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized("Tea", text)
+        coEvery { catalogRepository.ocr(any(), any()) } returns OcrResult.Recognized("Tea", text)
         val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
         vm.bind(boardId = "b")
         vm.scanLabel(mockk())
@@ -1135,7 +1135,7 @@ class AddTeaViewModelTest {
     @Test
     fun `scanLabel surfaces the corrected text for review`() = runTest {
         // Review prefills the CORRECTED text, not the raw OCR (decision #125).
-        coEvery { catalogRepository.ocr(any()) } returns
+        coEvery { catalogRepository.ocr(any(), any()) } returns
             OcrResult.Recognized(text = "Зелёныи чаи, Сиху", corrected = "Зелёный чай, Сиху")
         val viewModel = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
 
@@ -1154,7 +1154,7 @@ class AddTeaViewModelTest {
         // Gate the OCR call so the scan is genuinely still Recognizing (in-flight) at re-bind time —
         // this directly proves bind() kills the live coroutine, not just an already-settled review.
         val gate = CompletableDeferred<Unit>()
-        coEvery { catalogRepository.ocr(any()) } coAnswers { gate.await(); OcrResult.Recognized("текст", "текст") }
+        coEvery { catalogRepository.ocr(any(), any()) } coAnswers { gate.await(); OcrResult.Recognized("текст", "текст") }
         val viewModel = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
         viewModel.bind(boardId = "b", entryToken = "e1")
         viewModel.scanLabel(mockk())
@@ -1175,7 +1175,7 @@ class AddTeaViewModelTest {
     @Test
     fun `cancelScan aborts an in-flight recognition and no stale review resurrects (UX3-P1-6)`() = runTest {
         val gate = CompletableDeferred<Unit>()
-        coEvery { catalogRepository.ocr(any()) } coAnswers { gate.await(); OcrResult.Recognized("x", "x") }
+        coEvery { catalogRepository.ocr(any(), any()) } coAnswers { gate.await(); OcrResult.Recognized("x", "x") }
         val viewModel = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
         viewModel.bind(boardId = "b")
         viewModel.scanLabel(mockk())
@@ -1194,7 +1194,7 @@ class AddTeaViewModelTest {
 
     @Test
     fun `applyScannedText fills sourceText and closes the review`() = runTest {
-        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized("Зелёный чай", "Зелёный чай")
+        coEvery { catalogRepository.ocr(any(), any()) } returns OcrResult.Recognized("Зелёный чай", "Зелёный чай")
         val viewModel = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
         viewModel.scanLabel(mockk())
         advanceUntilIdle()
@@ -1230,7 +1230,7 @@ class AddTeaViewModelTest {
 
     @Test
     fun `a blank recognition stays idle and does not touch sourceText`() = runTest {
-        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized("   ", "   ")
+        coEvery { catalogRepository.ocr(any(), any()) } returns OcrResult.Recognized("   ", "   ")
         val viewModel = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
 
         viewModel.scanLabel(mockk())
@@ -1242,7 +1242,7 @@ class AddTeaViewModelTest {
 
     @Test
     fun `an offline scan clears the spinner without a review`() = runTest {
-        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Offline
+        coEvery { catalogRepository.ocr(any(), any()) } returns OcrResult.Offline
         val viewModel = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
 
         viewModel.scanLabel(mockk())
@@ -1260,13 +1260,99 @@ class AddTeaViewModelTest {
         advanceUntilIdle()
 
         assertEquals(ScanUiState.Idle, viewModel.scan.value)
-        coVerify(exactly = 0) { catalogRepository.ocr(any()) }
+        coVerify(exactly = 0) { catalogRepository.ocr(any(), any()) }
+    }
+
+    @Test
+    fun previewAcceptsEditsBeforeVisionAndPreservesBothTitles() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val raw = "凤牌红茶 滇红工夫红茶 净含量：60克"
+        coEvery { catalogRepository.ocr(any(), true) } returns
+            OcrResult.Recognized(raw, "凤牌 • 滇红工夫红茶\n$raw", true)
+        coEvery { catalogRepository.ocr(any(), false) } coAnswers {
+            gate.await()
+            OcrResult.Recognized(raw, "凤牌 • 金针\n60克\n$raw")
+        }
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.scanLabel(mockk())
+        advanceUntilIdle()
+        val preview = vm.scan.value as ScanUiState.Review
+        val card = preview.card(vm.form.value)
+        assertEquals("滇红工夫红茶", card.name)
+        vm.keepScanDraft(card.copy(nameRu = "Мой чай", vendor = "", pinyin = "my edit"), "Заметка")
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val final = vm.scan.value as ScanUiState.Review
+        val updated = final.card(vm.form.value)
+        assertEquals("金针", updated.name)
+        assertEquals("Мой чай", updated.nameRu)
+        assertEquals("my edit", updated.pinyin)
+        assertEquals("", updated.vendor)
+        assertEquals("Заметка", final.text)
+        assertTrue(vm.applyScannedCard(updated))
+        assertEquals("滇红工夫红茶", vm.form.value.product)
+        assertEquals("金针", vm.form.value.nameZh)
+    }
+
+    @Test
+    fun rateLimitedRefinementLeavesTheEditablePreview() = runTest {
+        coEvery { catalogRepository.ocr(any(), true) } returns OcrResult.Recognized("茶", "Молочный улун", true)
+        coEvery { catalogRepository.ocr(any(), false) } returns OcrResult.RateLimited
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.scanLabel(mockk())
+        advanceUntilIdle()
+        val card = (vm.scan.value as ScanUiState.Review).card(vm.form.value)
+        assertEquals("Молочный улун", card.name)
+        assertTrue(vm.batch.value.active == null)
+        assertTrue(vm.applyScannedCard(card.copy(name = "Мой улун")))
+        assertEquals("Мой улун", vm.form.value.nameRu)
+        coVerify(exactly = 1) { catalogRepository.ocr(any(), false) }
+    }
+
+    @Test
+    fun saveWhileRefiningCannotReopenReview() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        coEvery { catalogRepository.ocr(any(), true) } returns OcrResult.Recognized("茶", "Молочный улун", true)
+        coEvery { catalogRepository.ocr(any(), false) } coAnswers {
+            gate.await()
+            OcrResult.Recognized("茶", "Чужой чай")
+        }
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.scanLabel(mockk())
+        advanceUntilIdle()
+        val card = (vm.scan.value as ScanUiState.Review).card(vm.form.value)
+        assertTrue(vm.applyScannedCard(card))
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(ScanUiState.Idle, vm.scan.value)
+        assertEquals("Молочный улун", vm.form.value.nameRu)
+    }
+
+    @Test
+    fun recoveredUnitNeedsOwnerConfirmation() {
+        val raw = "凤庆红茶 净含量：80克?"
+        val card = ScanUiState.Review("凤庆红茶\n80克\n$raw", raw = raw).card(AddTeaForm())
+        assertEquals("80克", card.weight)
+        assertTrue(card.checkWeight)
+        assertFalse(card.ready)
+        assertTrue(card.copy(checkWeight = false).ready)
+    }
+
+    @Test
+    fun separateOriginClaimsFromBrandAndGeographicHints() {
+        assertEquals("Юньнань · 雲南省", printedOrigin("產區：雲南省"))
+        assertEquals("Фуцзянь", printedOrigin("Регион производства: Фуцзянь"))
+        assertEquals("Юньнань", printedOrigin("Grown in Yunnan"))
+        assertEquals("", printedOrigin("产地：云南省 产地：福建省"))
+        assertEquals("", printedOrigin("云南滇红集团 凤庆红茶 正宗凤庆滇红茶"))
+        assertEquals("Фэнцин · 凤庆", originHint("正宗凤庆滇红茶"))
+        assertEquals("", originHint("凤庆红茶 云南滇红集团"))
     }
 
     @Test
     fun retryOnlyFailedPhotoAndKeepManualCorrection() = runTest {
         val uris = List(2) { mockk<Uri>() }
-        coEvery { catalogRepository.ocr(any()) } returnsMany listOf(
+        coEvery { catalogRepository.ocr(any(), any()) } returnsMany listOf(
             OcrResult.Recognized("滇紅茶", "滇紅茶"), OcrResult.UnreadableImage,
             OcrResult.Recognized("净含量：150克", "滇红茶\n150克\n茶"),
         )
@@ -1313,7 +1399,7 @@ class AddTeaViewModelTest {
 
     @Test
     fun mergePartialScanAndConfirmConflictingWeight() = runTest {
-        coEvery { catalogRepository.ocr(any()) } returnsMany listOf(
+        coEvery { catalogRepository.ocr(any(), any()) } returnsMany listOf(
             OcrResult.Recognized("鐵觀音 净含量：50克", "鐵觀音\n50克\n茶"),
             OcrResult.UnreadableImage,
             OcrResult.Recognized("产地：福建省", "铁观音\n60 г · 5秒\n茶"),
@@ -1341,14 +1427,14 @@ class AddTeaViewModelTest {
     fun cancelExtraPhotoAndKeepEdits() = runTest {
         val gate = CompletableDeferred<Unit>()
         val front = OcrResult.Recognized("чай", "Garden • Жасмин\n50 г\nчай")
-        coEvery { catalogRepository.ocr(any()) } returns front
+        coEvery { catalogRepository.ocr(any(), any()) } returns front
         val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
         vm.scanLabel(mockk())
         advanceUntilIdle()
         val edited = (vm.scan.value as ScanUiState.Review).card(vm.form.value).copy(name = "Мой чай", weight = "")
         vm.keepScanDraft(edited, "Мой текст")
         val saved = vm.scan.value
-        coEvery { catalogRepository.ocr(any()) } coAnswers { gate.await(); front }
+        coEvery { catalogRepository.ocr(any(), any()) } coAnswers { gate.await(); front }
         vm.scanLabel(mockk())
         advanceUntilIdle()
         vm.stopRecognition()
@@ -1376,7 +1462,7 @@ class AddTeaViewModelTest {
             assertEquals("", ScanUiState.Review("Улун", raw = raw).card(AddTeaForm()).weight)
         }
         val text = "Чай улун 100r"
-        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized(text, "Улун\n$text")
+        coEvery { catalogRepository.ocr(any(), any()) } returns OcrResult.Recognized(text, "Улун\n$text")
         val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
         vm.scanLabel(mockk())
         advanceUntilIdle()
@@ -1393,11 +1479,11 @@ class AddTeaViewModelTest {
         advanceUntilIdle()
         assertEquals(ScanUiState.Idle, vm.scan.value)
         val same = mockk<Uri>()
-        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized("чай", "Жасмин")
+        coEvery { catalogRepository.ocr(any(), any()) } returns OcrResult.Recognized("чай", "Жасмин")
         vm.scanLabels(listOf(same, same))
         advanceUntilIdle()
         assertEquals(1, (vm.scan.value as ScanUiState.Review).count)
-        coVerify(exactly = 1) { catalogRepository.ocr(any()) }
+        coVerify(exactly = 1) { catalogRepository.ocr(any(), any()) }
     }
 
     @Test

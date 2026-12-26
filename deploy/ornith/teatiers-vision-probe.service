@@ -1,0 +1,14 @@
+[Unit]
+Description=Verify TeaTiers vision with a synthetic label
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker exec teatiers-ocr-sidecar python -B -m ornith
+StateDirectory=teatiers-vision-probe
+ExecStartPost=/usr/bin/touch /var/lib/teatiers-vision-probe/success
+TimeoutStartSec=35
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

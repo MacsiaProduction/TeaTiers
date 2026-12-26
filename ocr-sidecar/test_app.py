@@ -221,3 +221,51 @@ def test_single_closeup_keeps_only_confident_extra_text(monkeypatch):
 
     monkeypatch.setattr(app_module, "_engine", fail_retry)
     assert app_module._recognize(_png(600, 600)) == "100r"
+
+
+def test_net_closeup_requires_equal_digits_and_explicit_units(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    first = SimpleNamespace(txts=["净含量：80光"], scores=[.75], boxes=np.array([[[40, 50], [110, 75]]]))
+    def read(text, score):
+        monkeypatch.setattr(app_module, "_ch_engine", lambda a: SimpleNamespace(txts=[text], scores=[score]))
+        return app_module._net_closeup(Image.new("RGB", (600, 600)), first)
+    assert read("净含量：80克", .9) == ["净含量：80克?"]
+    assert read("净含量：30克", .95) == []
+    assert read("净含量：80元", .95) == []
+    assert read("净含量：80克", .6) == []
+    first.txts = ["售价：80元"]
+    assert read("净含量：80克", .95) == []
+
+
+def test_preview_is_opt_in(monkeypatch):
+    monkeypatch.setattr(app_module, "HOST", "private")
+    monkeypatch.setattr(app_module, "_recognize_and_correct", lambda data: {"text": "茶", "corrected": "茶"})
+    monkeypatch.setattr(app_module, "prepare", lambda: None)
+    calls = []
+    async def enrich(data, result, budget):
+        calls.append(True)
+    monkeypatch.setattr(app_module, "enrich", enrich)
+    for filename, preview in (("teatiers-preview-v1.jpg", True), ("scan.jpg", False)):
+        response = client.post("/ocr", files={"file": (filename, _png(30, 30), "image/png")})
+        assert response.status_code == 200 and response.json()["text"] == "茶"
+        assert response.json()["corrected"].startswith("TT-PREVIEW/1\n") == preview
+    assert calls == [True]
+
+
+def test_preview_reuse_is_bounded_and_one_shot(monkeypatch):
+    import asyncio
+    monkeypatch.setattr(app_module, "_pending", None)
+    async def run():
+        original = {"text": "茶", "corrected": "茶"}
+        app_module._remember(b"photo", original)
+        original["corrected"] = "changed"
+        assert app_module._reuse(b"other") is None
+        assert app_module._reuse(b"photo")["corrected"] == "茶"
+        assert app_module._reuse(b"photo") is None
+        app_module._remember(b"photo", original)
+        deadline = app_module._pending[0]
+        app_module._pending = (deadline - 10, *app_module._pending[1:])
+        assert app_module._reuse(b"photo") is None
+        assert app_module._pending is None
+    asyncio.run(run())

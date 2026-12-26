@@ -16,7 +16,7 @@ import javax.inject.Singleton
  * without Android image decoding.
  */
 interface ImageReader {
-    /** Oriented, downscaled JPEG bytes, or null if the URI can't be read/decoded. */
+    /** Oriented, downscaled JPEG or PNG bytes, or null if the URI can't be read/decoded. */
     suspend fun read(uri: Uri): ByteArray?
 }
 
@@ -35,7 +35,7 @@ class AndroidImageReader @Inject constructor(
             }.getOrNull()
             if (declaredSize != null && declaredSize > MAX_SOURCE_BYTES) return@runCatching null
             val raw = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
-            decodeOrientDownscaleJpeg(raw, MAX_DIM, JPEG_QUALITY)
+            normalizePhoto(raw, MAX_DIM, JPEG_QUALITY, preserveSmallWebp = true)
         }.getOrElse { e ->
             Log.w(TAG, "Failed to read image", e)
             null

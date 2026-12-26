@@ -519,4 +519,8 @@
     <string name="scan_confirm_weight">Подтвердить массу</string>
     <string name="draft_loaded">Черновик восстановлен</string>
     <string name="draft_error">Не удалось прочитать или сохранить черновик. Проверьте доступ к фото и свободное место.</string>
+    <string name="scan_variety">Разновидность на упаковке</string>
+    <string name="scan_refining">Карточку уже можно править. Уточняю данные по фото…</string>
+    <string name="scan_origin_hint">На упаковке упоминается %1$s. Подтвердите место производства только после проверки.</string>
+    <string name="scan_origin_accept">Подтвердить регион</string>
 </resources>

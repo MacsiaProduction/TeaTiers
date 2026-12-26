@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import hashlib
 import multiprocessing
 import os
 import re
@@ -27,11 +28,11 @@ from contextlib import asynccontextmanager
 import numpy as np
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
-from PIL import Image
+from PIL import Image, ImageOps
 import io
 
 from description_correct import correct_description
-from ornith import enrich, local_review, prepare
+from ornith import HOST, enrich, local_review, prepare
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("ocr-sidecar")
@@ -222,6 +223,41 @@ def _close_up(img, result):
     return extra[:6]
 
 
+_NET = re.compile(r"[净淨凈]含量\s*[:：]?\s*([1-9]\d{0,3})\s*([^\d\s]?)$")
+
+
+def _net_closeup(img, result):
+    """Retry a single damaged net-weight box. A second reading must agree on every digit."""
+    boxes = getattr(result, "boxes", None)
+    if boxes is None:
+        return []
+    entries = [(i, m) for i, t in enumerate(result.txts or ()) if (m := _NET.fullmatch(t.strip()))]
+    if len(entries) != 1:
+        return []
+    i, match = entries[0]
+    if match[2] in ("元", "斤", "两", "L", "升") or result.scores[i] < .65:
+        return []
+    if match[2] in ("克", "g", "G") and result.scores[i] >= .85:
+        return []
+    l, t = np.min(boxes[i], axis=0)
+    r, b = np.max(boxes[i], axis=0)
+    dx, dy = (r - l) * .7, (b - t) * .7
+    rect = max(0, int(l-dx)), max(0, int(t-dy)), min(img.width, int(r+dx)), min(img.height, int(b+dy))
+    crop = img.crop(rect)
+    if min(crop.size) < 8 or max(crop.size) > 400:
+        return []
+    scale = min(4, 1024 / max(crop.size))
+    zoom = ImageOps.autocontrast(crop.convert("L")).convert("RGB").resize(
+        tuple(round(x * scale) for x in crop.size), Image.Resampling.BICUBIC)
+    view = _ch_engine(np.array(zoom))
+    for line, score in zip(view.txts or (), view.scores or ()):
+        second = _NET.fullmatch(line.strip())
+        if second and second[1] == match[1] and second[2] in ("克", "g", "G") and score >= .84:
+            log.info("net weight corroborated by closeup")
+            return [line.strip() + "?"]
+    return []
+
+
 def _recognize(image_bytes: bytes) -> str:
     """Runs on the worker subprocess. Returns the concatenated recognized text (length-capped)."""
     try:
@@ -240,10 +276,13 @@ def _recognize(image_bytes: bytes) -> str:
             ch = _ch_engine(arr)
             for line, score in zip(ch.txts or (), ch.scores or ()):
                 if score >= .85 and re.search(r"[\u3400-\u9fff]{2}", line) and line not in txts:
-                    txts.append(line)
+                    if not (_NET.fullmatch(line.strip()) and not line.strip().endswith(("克", "g", "G"))):
+                        txts.append(line)
+            if time.monotonic() - started < INFERENCE_DEADLINE_S / 2:
+                txts.extend(_net_closeup(img, ch))
         except Exception as exc:
             log.warning("Chinese OCR unavailable: %s", type(exc).__name__)
-    if time.monotonic() - started < INFERENCE_DEADLINE_S / 2:
+    if time.monotonic() - started < INFERENCE_DEADLINE_S / 2 and not any(t.endswith("?") and _NET.fullmatch(t[:-1]) for t in txts):
         try:
             txts.extend(_close_up(img, result))
         except Exception as exc:
@@ -292,6 +331,38 @@ async def health() -> JSONResponse:
     return JSONResponse({"status": "ok" if _ready else "loading"})
 
 
+# One single-use CPU transcript only, never the image. A miss or restart simply
+# reruns OCR. Expire even if the client saves the preview without requesting more.
+_pending = None
+
+
+def _forget(deadline):
+    global _pending
+    if _pending and _pending[0] == deadline:
+        _pending = None
+
+
+def _remember(data, result):
+    global _pending
+    deadline = time.monotonic() + 5
+    _pending = deadline, hashlib.sha256(data).digest(), result.copy()
+    asyncio.get_running_loop().call_later(5, _forget, deadline)
+
+
+def _reuse(data):
+    global _pending
+    if _pending is None:
+        return None
+    deadline, key, result = _pending
+    if time.monotonic() >= deadline:
+        _forget(deadline)
+    elif hashlib.sha256(data).digest() == key:
+        _forget(deadline)
+        log.info("label preview reused")
+        return result
+    return None
+
+
 @app.post("/ocr")
 async def ocr(request: Request, file: UploadFile = File(...)) -> JSONResponse:
     global _executor, _ready
@@ -308,13 +379,18 @@ async def ocr(request: Request, file: UploadFile = File(...)) -> JSONResponse:
     # One inference at a time (review N6): hold the single worker exclusively so a kill-on-timeout can
     # never cancel a concurrently-submitted sibling's future (which would surface as an unhandled
     # CancelledError → 500). Other in-flight requests wait here, not on the pool.
+    preview = bool(HOST) and file.filename in ("teatiers-preview-v1.jpg", "teatiers-preview-v1.png")
     async with _lock:
-        prepare()
         try:
-            result = await asyncio.wait_for(
-                asyncio.get_event_loop().run_in_executor(_executor, _recognize_and_correct, data),
-                timeout=INFERENCE_DEADLINE_S,
-            )
+            result = None if preview else _reuse(data)
+            if result is None:
+                prepare()
+                result = await asyncio.wait_for(
+                    asyncio.get_event_loop().run_in_executor(_executor, _recognize_and_correct, data),
+                    timeout=INFERENCE_DEADLINE_S,
+                )
+            if preview and result["corrected"].strip():
+                _remember(data, result)
         except asyncio.TimeoutError:
             # The wedged inference can't be interrupted in-process; SIGKILL its worker so it actually
             # dies (no leaked thread pinning CPU/RAM), and swap in a fresh pool for the next request.
@@ -341,8 +417,13 @@ async def ocr(request: Request, file: UploadFile = File(...)) -> JSONResponse:
     _ready = True
     # Keep raw OCR intact and leave headroom for the backend's 20 s read timeout.
     plain = result["corrected"]
-    await enrich(data, result, 17.0 - (time.monotonic() - started))
+    # Old clients and empty previews always get the full response.
+    if not preview or not plain.strip():
+        await enrich(data, result, 17.0 - (time.monotonic() - started))
     if result["corrected"] == plain:
         result["corrected"] = local_review(plain)
+    if preview and plain.strip():
+        result["corrected"] = "TT-PREVIEW/1\n" + result["corrected"]
+        log.info("label preview=rapidocr")
     log.info("ocr ok: %d bytes -> %d chars in %d ms", len(data), len(result["text"]), int(1000 * (time.monotonic() - started)))
     return JSONResponse(result)

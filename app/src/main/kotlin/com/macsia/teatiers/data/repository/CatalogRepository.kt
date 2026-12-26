@@ -117,7 +117,7 @@ sealed interface OcrResult {
      * Recognition ran. [text] is the raw OCR; [corrected] is the description-safe cleaned text
      * (decision #125) the UI shows for review. Both may be blank when nothing legible was found.
      */
-    data class Recognized(val text: String, val corrected: String) : OcrResult
+    data class Recognized(val text: String, val corrected: String, val preview: Boolean = false) : OcrResult
 
     /** Network unreachable. */
     data object Offline : OcrResult
@@ -173,10 +173,10 @@ interface CatalogRepository {
 
     /**
      * Recognizes text in a scanned packaging image via the OCR sidecar (slice 1b). [imageBytes] is the
-     * already-downscaled JPEG; the recognized text is returned for the user to review before it
+     * already-normalized JPEG or PNG; the recognized text is returned for the user to review before it
      * becomes a resolve `sourceText`. Opt-in per scan; the image is never stored.
      */
-    suspend fun ocr(imageBytes: ByteArray): OcrResult
+    suspend fun ocr(imageBytes: ByteArray, preview: Boolean = false): OcrResult
 
     companion object {
         const val DEFAULT_LIMIT = 20
@@ -322,17 +322,25 @@ class DefaultCatalogRepository @Inject constructor(
             }
         }
 
-    override suspend fun ocr(imageBytes: ByteArray): OcrResult = withContext(Dispatchers.IO) {
+    override suspend fun ocr(imageBytes: ByteArray, preview: Boolean): OcrResult = withContext(Dispatchers.IO) {
         if (imageBytes.isEmpty()) return@withContext OcrResult.Error
         try {
+            val png = imageBytes.size >= 8 && imageBytes[0] == 0x89.toByte() &&
+                imageBytes[1] == 80.toByte() && imageBytes[2] == 78.toByte() && imageBytes[3] == 71.toByte()
+            val suffix = if (png) "png" else "jpg"
             val part = MultipartBody.Part.createFormData(
                 "file",
-                "scan.jpg",
-                imageBytes.toRequestBody("image/jpeg".toMediaType()),
+                // The existing proxy forwards only the multipart file and its name. An old
+                // sidecar returns the final result without the preview acknowledgement.
+                if (preview) "teatiers-preview-v1.$suffix" else "scan.$suffix",
+                imageBytes.toRequestBody((if (png) "image/png" else "image/jpeg").toMediaType()),
             )
             val dto = api.ocr(part)
             val raw = dto.text.orEmpty()
-            OcrResult.Recognized(text = raw, corrected = dto.corrected ?: raw)
+            val corrected = dto.corrected ?: raw
+            val prefix = "TT-PREVIEW/1\n"
+            val more = preview && corrected.startsWith(prefix)
+            OcrResult.Recognized(raw, if (more) corrected.removePrefix(prefix) else corrected, more)
         } catch (_: IOException) {
             OcrResult.Offline
         } catch (e: HttpException) {

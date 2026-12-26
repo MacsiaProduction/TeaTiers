@@ -5,7 +5,7 @@ import com.macsia.teatiers.R
 import kotlinx.serialization.Serializable
 
 enum class ScanField(val label: Int) {
-    NAME(R.string.field_names_section), TYPE(R.string.field_type), VENDOR(R.string.scan_brand),
+    NAME(R.string.field_names_section), VARIETY(R.string.scan_variety), TYPE(R.string.field_type), VENDOR(R.string.scan_brand),
     ORIGIN(R.string.scan_production), WEIGHT(R.string.scan_weight), BAGS(R.string.scan_bags),
     TEMPERATURE(R.string.scan_temperature), TIME(R.string.scan_time), DOSE(R.string.scan_dose),
 }
@@ -34,11 +34,14 @@ data class ScannedCard(
     val sources: Map<ScanField, Int> = emptyMap(),
     val conflicts: Map<ScanField, List<Reading>> = emptyMap(),
     val keepPhotos: Boolean = false,
+    val variety: String = "",
+    val suggestedOrigin: String = "",
 ) {
     val ready get() = name.isNotBlank() && (!checkWeight || weight.isBlank()) && conflicts.isEmpty()
 
     fun value(field: ScanField): String = when (field) {
         ScanField.NAME -> name
+        ScanField.VARIETY -> variety
         ScanField.TYPE -> type.name
         ScanField.VENDOR -> vendor
         ScanField.ORIGIN -> origin
@@ -58,6 +61,7 @@ data class ScannedCard(
                 else copy(chinese = false, name = text)
             }
             ScanField.TYPE -> copy(type = TeaType.valueOf(text))
+            ScanField.VARIETY -> copy(variety = text)
             ScanField.VENDOR -> copy(vendor = text)
             ScanField.ORIGIN -> copy(origin = text)
             ScanField.WEIGHT -> copy(weight = text, checkWeight = false)
@@ -87,6 +91,7 @@ data class ScannedCard(
         val updated = form.copy(
             type = type,
             vendor = vendor.trim(),
+            product = variety.trim(),
             notes = notes,
             origin = origin.trim(),
             catalogTeaId = form.catalogTeaId?.takeIf {
@@ -193,9 +198,12 @@ fun ScanUiState.Review.card(form: AddTeaForm): ScannedCard {
             if (existing != null && (names == null || form.nameZh.isNotBlank())) put(ScanField.NAME, 0)
             if (existing != null || form.type != TeaType.GREEN) put(ScanField.TYPE, 0)
             if (form.origin.isNotBlank()) put(ScanField.ORIGIN, 0)
+            if (form.product.isNotBlank()) put(ScanField.VARIETY, 0)
             if (form.vendor.isNotBlank()) put(ScanField.VENDOR, 0)
         },
         name = title.take(NameMaxLength),
+        variety = form.product.ifBlank { printedVariety(title, raw) },
+        suggestedOrigin = originHint(raw),
         chinese = names != null,
         nameRu = names?.nameRu.orEmpty(),
         pinyin = names?.pinyin.orEmpty(),
@@ -203,7 +211,7 @@ fun ScanUiState.Review.card(form: AddTeaForm): ScannedCard {
         origin = form.origin.ifBlank { printedOrigin(raw) },
         vendor = form.vendor.ifBlank { if (parts.size == 2 && !isRegion(parts.first())) parts.first() else "" },
         weight = verified.ifBlank { if (weak.isEmpty()) "" else "$weak г" },
-        checkWeight = weak.isNotEmpty(),
+        checkWeight = weak.isNotEmpty() || netWeight.findAll(raw).any { raw.getOrNull(it.range.last + 1) == '?' },
         bags = printedBags(text),
         temperature = brewing?.first.orEmpty(),
         time = brewing?.second.orEmpty(),
@@ -269,6 +277,42 @@ fun ScanUiState.Review.append(page: ScanUiState.Review, form: AddTeaForm): ScanU
     return copy(
         text = (text + "\n\n" + page.text).take(SourceTextMaxLength),
         count = count + 1,
-        draft = merged,
+        draft = merged.copy(suggestedOrigin = listOf(merged.suggestedOrigin, next.suggestedOrigin)
+            .filter(String::isNotBlank).distinct().singleOrNull().orEmpty()),
     )
+}
+
+/** A late result belongs to the same photo. User choices, including empty fields, win. */
+internal fun ScanUiState.Review.refined(
+    preview: ScanUiState.Review,
+    detail: ScanUiState.Review,
+    form: AddTeaForm,
+): ScanUiState.Review {
+    val before = preview.card(form)
+    val current = card(form)
+    val next = detail.card(form)
+    var merged = current
+    for (field in ScanField.entries) {
+        val value = next.value(field)
+        if (value.isBlank() || current.sources[field] == 0 || field in cleared ||
+            current.value(field) != before.value(field) || field in current.conflicts) continue
+        if (field == ScanField.TYPE && next.type == TeaType.OTHER) continue
+        if (field == ScanField.WEIGHT && before.checkWeight && !current.checkWeight) continue
+        if (field == ScanField.NAME) {
+            val keepRu = current.nameRu != before.nameRu || form.nameRu.isNotBlank()
+            val keepPy = current.pinyin != before.pinyin || form.pinyin.isNotBlank()
+            if (current.chinese && !next.chinese) continue
+            merged = merged.copy(
+                name = next.name, chinese = next.chinese,
+                nameRu = if (keepRu) current.nameRu else next.nameRu,
+                pinyin = if (keepPy) current.pinyin else next.pinyin,
+                generated = TeaNames(if (keepRu) "" else next.generated.ru, if (keepPy) "" else next.generated.pinyin),
+            )
+        } else {
+            merged = merged.choose(field, Reading(value, photo))
+            if (field == ScanField.WEIGHT) merged = merged.copy(checkWeight = next.checkWeight)
+        }
+    }
+    return copy(draft = merged.copy(suggestedOrigin = next.suggestedOrigin.ifBlank { current.suggestedOrigin }),
+        text = if (text == preview.text) detail.text else text, raw = detail.raw, suggestions = detail.suggestions)
 }

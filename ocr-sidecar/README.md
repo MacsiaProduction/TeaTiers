@@ -20,6 +20,21 @@ defensively: `OCR_MAX_IMAGE_BYTES` (10 MB), a **decoded-pixel** budget `OCR_MAX_
 (30 MP — a byte cap doesn't bound a decompression bomb) → 413, and `OCR_MAX_TEXT_CHARS` (8192) on the
 returned text. `test_app.py` covers these (run `pytest` after `pip install -r requirements-test.txt`).
 
+## Progressive review
+
+The Android add form requests the first photo as `teatiers-preview-v1.jpg` or
+`teatiers-preview-v1.png` in the multipart file part. The existing catalog proxy
+forwards its name. With an Ornith host configured, a nonempty CPU response starts
+the corrected field with `TT-PREVIEW/1` and a newline. Without that acknowledgement
+the response is final. Older clients still make one request.
+
+After the preview the client resends the same normalized bytes with the ordinary
+filename for the full review. The proxy applies its usual limits to both requests.
+Only one CPU transcript and its image digest can be held in memory for up to five
+seconds. An exact match consumes the transcript. A miss runs OCR as usual.
+No image, token or transcript is written to disk by this optimization.
+The client keeps the editable preview if refinement fails.
+
 ## Models & provenance
 
 Pinned in [`models.lock`](models.lock): eslav PP-OCRv5 **mobile rec** + `ch_PP-OCRv5_det_mobile`
@@ -28,8 +43,7 @@ even though angle-cls is off — RapidOCR downloads it at construction regardles
 passing `Cls.model_path` keeps the runtime egress-free. [`fetch_models.sh`](fetch_models.sh) downloads them at
 **build time** and `sha256sum -c` against the pinned digests — a checksum mismatch fails the build
 (the provenance gate; the SHAs are RapidOCR 3.8.4's own, byte-verified by the slice-1b proof in
-`research/13-ocr-sidecar-accuracy/proof/`). Models are baked into the image, so the **runtime makes
-no network calls**. To move to fully self-converted ONNX (run-13's preferred provenance), swap the
+`research/13-ocr-sidecar-accuracy/proof/`). Models are baked into the image, so local OCR needs no runtime downloads. Optional vision requests use the private mTLS endpoint. To move to fully self-converted ONNX (run-13's preferred provenance), swap the
 URLs in `models.lock` and re-pin the SHAs.
 
 ## Engine config (measured, decision #105)

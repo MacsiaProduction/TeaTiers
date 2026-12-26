@@ -3,8 +3,8 @@ package com.macsia.teatiers.viewmodel
 import com.macsia.teatiers.domain.model.CatalogTea
 
 // Normalise lookup keys only. Store exactly the printed form, including traditional characters.
-private val simplified = "紅鳳慶雲縣產國龍烏鐵觀綠黃銀針東單叢門巖華臺灣廣陳餅葉蘭壽貢頂淨駿種臨滄凈詳".zip(
-    "红凤庆云县产国龙乌铁观绿黄银针东单丛门岩华台湾广陈饼叶兰寿贡顶净骏种临沧净详",
+private val simplified = "紅鳳慶雲縣產國龍烏鐵觀綠黃銀針東單叢門巖華臺灣廣陳餅葉蘭壽貢頂淨駿種臨滄凈詳區製處".zip(
+    "红凤庆云县产国龙乌铁观绿黄银针东单丛门岩华台湾广陈饼叶兰寿贡顶净骏种临沧净详区制处",
 ).toMap()
 internal fun chineseKey(value: String) = value.filterNot(Char::isWhitespace).map { simplified[it] ?: it }.joinToString("")
 private val han = Regex("""[\u3400-\u9fff]+""")
@@ -95,8 +95,8 @@ private val regions = mapOf(
 )
 internal fun isRegion(value: String) = chineseKey(value) in regions
 
-private val originClaim = Regex("""(?:^|[\s，,；;。])(?:原产地|产地|生产地|产区)\s*[:：]?\s*([\u3400-\u9fff]{2,36})""")
-private val nextField = Regex("""净含量|生产商|生产厂家|生产日期|生产地址|厂址|配料|保质期|等级|品牌|品名""")
+private val originClaim = Regex("""(?:^|[\s，,；;。])(?:原料产地|原产地|产地|生产地|产区)\s*[:：]?\s*([\u3400-\u9fff]{2,36})""")
+private val nextField = Regex("""净含量|制造商|生产商|生产厂家|生产日期|生产地址|厂址|配料|保质期|等级|品牌|品名""")
 
 // Only explicit production claims. A cultivar, brand, packing address or catalog region is not
 // evidence of where this particular batch was produced. Keep unfamiliar places in Chinese.
@@ -104,7 +104,7 @@ internal fun printedOrigin(text: String): String {
     val normalized = text.map { simplified[it] ?: it }.joinToString("")
     val claims = originClaim.findAll(normalized).mapNotNull { match ->
         val value = match.groupValues[1].split(nextField, limit = 2).first()
-        if (value.length < 2 || value.startsWith("址") || value.startsWith("不详")) return@mapNotNull null
+        if (value.length < 2 || value.startsWith("址") || value.startsWith("不详") || value.contains("公司") || value.contains("集团")) return@mapNotNull null
         val parts = mutableListOf<String>()
         var rest = value
         while (rest.isNotEmpty()) {
@@ -112,11 +112,11 @@ internal fun printedOrigin(text: String): String {
             parts += regions.getValue(place)
             rest = rest.drop(place.length).dropWhile { it in "省市县区" }
         }
-        val start = match.groups[1]!!.range.first
+        val start = requireNotNull(match.groups[1]).range.first
         val original = text.substring(start, start + value.length)
         if (rest.isEmpty()) parts.joinToString(", ") + " · " + original else original
     }
-    return claims.distinct().singleOrNull().orEmpty()
+    return (claims.toList() + westernOrigins(text)).distinct().singleOrNull().orEmpty()
 }
 
 internal fun AddTeaForm.withChineseName(value: String, catalog: CatalogTea? = null): AddTeaForm {
@@ -131,4 +131,36 @@ internal fun AddTeaForm.withChineseName(value: String, catalog: CatalogTea? = nu
         generated = TeaNames(if (fillRu) next.ru else "", if (fillPinyin) next.pinyin else ""),
         catalogTeaId = catalogTeaId?.takeIf { nameZh == zh },
     )
+}
+
+private val westernClaim = Regex(
+    """(?:^|[\s,;])(?:регион производства|место производства|страна происхождения|произведено в|region of origin|country of origin|grown in|origin)\s*[:：-]?\s*([\p{L}-]+)""",
+    RegexOption.IGNORE_CASE,
+)
+private val originNames = mapOf(
+    "yunnan" to "Юньнань", "fujian" to "Фуцзянь", "fengqing" to "Фэнцин",
+    "china" to "Китай", "китае" to "Китай", "юньнани" to "Юньнань", "фуцзяни" to "Фуцзянь",
+)
+
+private fun westernOrigins(text: String) = westernClaim.findAll(text).mapNotNull {
+    val label = it.groupValues[1]
+    originNames[label.lowercase()] ?: regions.values.firstOrNull { name -> name.equals(label, true) }
+}.toList()
+
+// A geographic label is a lead for the owner, never a production claim on its own.
+internal fun originHint(raw: String): String {
+    val normalized = raw.map { simplified[it] ?: it }.joinToString("")
+    if (originClaim.containsMatchIn(normalized) || westernClaim.containsMatchIn(raw)) return ""
+    return regions.keys.filter { place ->
+        place != "普洱" && Regex("""(?:正宗|正品)$place(?:滇红茶|红茶|乌龙茶|白茶|绿茶)""").containsMatchIn(normalized)
+    }.singleOrNull()?.let { regions.getValue(it) + " · " + it }.orEmpty()
+}
+
+internal fun printedVariety(title: String, raw: String): String {
+    val key = chineseKey(title)
+    if (!han.matches(key) || key.endsWith("茶")) return ""
+    return han.findAll(raw).map { it.value }.filter {
+        val label = chineseKey(it)
+        label in teas && label.endsWith("茶") && !label.contains(key) && !key.contains(label)
+    }.distinct().singleOrNull().orEmpty()
 }

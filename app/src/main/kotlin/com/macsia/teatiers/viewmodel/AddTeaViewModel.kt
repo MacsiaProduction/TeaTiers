@@ -410,7 +410,7 @@ class AddTeaViewModel @Inject constructor(
     }
 
     private fun recognize(input: ScanBatch, indices: Set<Int>) {
-        if (_scan.value == ScanUiState.Recognizing || indices.isEmpty()) return
+        if (_scan.value == ScanUiState.Recognizing || _batch.value.active != null || indices.isEmpty()) return
         pendingReview = _scan.value as? ScanUiState.Review
         pendingBatch = _batch.value
         _batch.value = input.copy(checkpoint = pendingReview)
@@ -421,10 +421,34 @@ class AddTeaViewModel @Inject constructor(
             var message = R.string.ocr_error
             for (index in indices) {
                 _batch.value = input.copy(active = index, failed = failures, checkpoint = review)
-                val result = imageReader.read(input.photos[index])?.let { catalogRepository.ocr(it) } ?: OcrResult.Error
+                val bytes = imageReader.read(input.photos[index])
+                val preview = review == null && _editingTeaId.value == null
+                var result = bytes?.let { catalogRepository.ocr(it, preview) } ?: OcrResult.Error
+                if (result is OcrResult.Recognized && result.preview && bytes != null) {
+                    val first = result.takeIf { it.corrected.isNotBlank() }?.let {
+                        reviewPage(it).copy(photo = index + 1)
+                    }
+                    if (first != null) {
+                        failures = failures - index
+                        _batch.value = input.copy(active = index, failed = failures)
+                        _scan.value = first
+                    }
+                    result = catalogRepository.ocr(bytes)
+                    if (first != null) {
+                        val detail = (result as? OcrResult.Recognized)?.takeIf { it.corrected.isNotBlank() }
+                            ?.let { reviewPage(it).copy(photo = index + 1) }
+                        val edited = _scan.value as? ScanUiState.Review ?: return@launch
+                        review = if (detail == null) edited else edited.refined(first, detail, _form.value)
+                        _scan.value = review
+                        if (result == OcrResult.RateLimited || result == OcrResult.Offline) break
+                        continue
+                    }
+                }
                 if (result is OcrResult.Recognized && result.corrected.isNotBlank()) {
                     val page = reviewPage(result).copy(photo = index + 1)
-                    review = review?.append(page, _form.value) ?: page
+                    val live = _scan.value as? ScanUiState.Review
+                    review = (live ?: review)?.append(page, _form.value) ?: page
+                    if (live != null) _scan.value = review
                     failures = failures - index
                     continue
                 }
@@ -441,6 +465,7 @@ class AddTeaViewModel @Inject constructor(
             }
             pendingReview = null
             pendingBatch = ScanBatch()
+            review = _scan.value as? ScanUiState.Review ?: review
             if (review == null) eventHost.emit(ShowSnackbar(message))
             _scan.value = review?.copy(failed = failures.size) ?: ScanUiState.Idle
             _batch.value = input.copy(failed = failures, active = null, checkpoint = null)
@@ -508,7 +533,8 @@ class AddTeaViewModel @Inject constructor(
 
     fun applyScannedCard(card: ScannedCard): Boolean {
         if (_scan.value !is ScanUiState.Review || _editingTeaId.value != null ||
-            _isSaving.value || _formLoading.value || !card.ready
+            _isSaving.value || _formLoading.value || !card.ready ||
+            (_batch.value.active != null && _batch.value.photos.size > 1)
         ) return false
         // Reusing a catalog-linked sample would discard the reviewed package data.
         if (_form.value.catalogTeaId != null) forceNew = true

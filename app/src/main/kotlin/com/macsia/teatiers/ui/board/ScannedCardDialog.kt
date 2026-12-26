@@ -67,7 +67,7 @@ internal fun ScannedCardDialog(
     var showText by rememberSaveable { mutableStateOf(false) }
     val transcript = review.text
     val showOrigin = card.chinese || card.origin.isNotBlank() || ScanField.ORIGIN in card.conflicts
-    val valid = card.ready
+    val valid = card.ready && (batch.active == null || batch.photos.size == 1)
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.imePadding().padding(12.dp).widthIn(max = 680.dp).fillMaxWidth(),
@@ -83,7 +83,10 @@ internal fun ScannedCardDialog(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (onAddPhoto != null && review.count + review.failed < MaxScanPhotos) {
+                    if (batch.active != null) {
+                        Text(stringResource(R.string.scan_refining), style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (batch.active == null && onAddPhoto != null && review.count + review.failed < MaxScanPhotos) {
                         TextButton(onClick = { onAddPhoto(card, transcript) }) {
                             Text(stringResource(R.string.scan_add_photo, review.count + review.failed, MaxScanPhotos))
                         }
@@ -91,7 +94,7 @@ internal fun ScannedCardDialog(
                     if (review.failed > 0) {
                         Text(stringResource(R.string.scan_failed, review.failed), color = MaterialTheme.colorScheme.error)
                     }
-                    batch.failed.sorted().forEach { index ->
+                    batch.failed.filter { batch.active == null }.sorted().forEach { index ->
                         TextButton(onClick = { onRetry(index) }) { Text(stringResource(R.string.scan_retry, index + 1)) }
                     }
                     var preview by remember { mutableStateOf<Int?>(null) }
@@ -156,9 +159,17 @@ internal fun ScannedCardDialog(
                         Field(R.string.field_name_ru, card.nameRu) { change(card.copy(nameRu = it)) }
                         Field(R.string.field_pinyin, card.pinyin) { change(card.copy(pinyin = it)) }
                     }
+                    if (card.chinese || card.variety.isNotBlank() || ScanField.VARIETY in card.conflicts) {
+                        Field(R.string.scan_variety, card.variety) { change(card.copy(variety = it.take(NameMaxLength))) }
+                    }
                     if (showOrigin) {
                         Field(R.string.scan_production, card.origin) { change(card.copy(origin = it)) }
-                        if (card.chinese && card.origin.isBlank()) {
+                        if (card.origin.isBlank() && card.suggestedOrigin.isNotBlank() && ScanField.ORIGIN !in review.cleared) {
+                            Text(stringResource(R.string.scan_origin_hint, card.suggestedOrigin), style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { change(card.copy(origin = card.suggestedOrigin)) }) {
+                                Text(stringResource(R.string.scan_origin_accept))
+                            }
+                        } else if (card.chinese && card.origin.isBlank()) {
                             Text(stringResource(R.string.scan_origin_unknown), style = MaterialTheme.typography.bodySmall)
                         }
                     }

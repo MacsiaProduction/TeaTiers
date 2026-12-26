@@ -285,3 +285,22 @@ async def enrich(data, result, budget):
             # A slow cold start can finish after the review has fallen back to OCR.
             _retry_after = time.monotonic() + (5 if isinstance(exc, TimeoutError) else 30)
             log.warning("label fallback=rapidocr cause=%s", type(exc).__name__)
+
+
+def probe():
+    """Exercise the same mTLS and vision path as a real label without user material."""
+    from PIL import ImageDraw, ImageFont
+    label = Image.new("RGB", (880, 480), "white")
+    draw = ImageDraw.Draw(label)
+    for i, text in enumerate(("GREEN TEA", "Jasmine tea", "Net weight: 100 g")):
+        draw.text((64, 34 + i * 126), text, fill="black", font=ImageFont.load_default(size=66))
+    buf = io.BytesIO()
+    label.save(buf, format="JPEG", quality=90)
+    result = _request(buf.getvalue(), "", 20)
+    if not isinstance(result, dict) or not _label(result.get("name")):
+        raise RuntimeError("no title on synthetic tea label")
+    print("synthetic label recognized")
+
+
+if __name__ == "__main__":
+    probe()

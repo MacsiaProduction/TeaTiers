@@ -31,6 +31,7 @@ import com.macsia.teatiers.viewmodel.filterMyTeas
 import com.macsia.teatiers.viewmodel.ScanUiState
 import com.macsia.teatiers.viewmodel.append
 import com.macsia.teatiers.viewmodel.card
+import com.macsia.teatiers.viewmodel.refined
 import com.macsia.teatiers.viewmodel.toForm
 import com.macsia.teatiers.viewmodel.toTea
 import java.io.File
@@ -58,7 +59,7 @@ class ChineseLabelTest {
                 val preview = ScanUiState.Review("滇紅茶")
                     .append(ScanUiState.Review("滇红茶\n150克\n產地：雲南省"), form).card(form)
                 check(preview.nameRu == "Дянь Хун" && preview.pinyin == "diān hóng chá")
-                val tea = preview.copy(nameRu = "Мой Дянь Хун").applyTo(form).toTea()
+                val tea = preview.copy(nameRu = "Мой Дянь Хун", variety = "工夫红茶").applyTo(form).toTea()
                 val writer = open()
                 try {
                     writer.teaDao().insertTeas(listOf(tea.toEntities().tea))
@@ -69,6 +70,7 @@ class ChineseLabelTest {
                     val edit = saved.toForm()
                     check(saved.displayName == "Мой Дянь Хун")
                     check(edit.nameZh == "滇紅茶" && edit.pinyin == "diān hóng chá")
+                    check(edit.product == "工夫红茶")
                     check(edit.origin == "Юньнань · 雲南省" && edit.notes == "150克")
                     check(edit.nameZh in saved.secondaryName && edit.pinyin in saved.secondaryName)
                     for (q in listOf("滇红", "滇紅", "dianhong", "diān hóng", "Юньнань красный")) {
@@ -195,13 +197,23 @@ class ChineseLabelTest {
             val files = dir.listFiles().orEmpty().filter { it.extension in setOf("jpg", "webp") }.sorted()
             check(files.isNotEmpty())
             runBlocking {
+                val fullDrill = InstrumentationRegistry.getArguments().getString("privateDrill") == "true"
                 val pages = files.mapIndexed { i, file ->
+                    // The full drill also sends synthetic labels and a catalog photo. Pace
+                    // pairs within the normal ten-request/minute budget, outside the timings.
+                    if (fullDrill && i > 0) kotlinx.coroutines.delay(12_000)
                     val bytes = checkNotNull(reader.read(Uri.fromFile(file)))
                     val start = SystemClock.elapsedRealtime()
+                    val preview = repo.ocr(bytes, preview = true)
+                    check(preview is OcrResult.Recognized && preview.preview) { preview.javaClass.simpleName }
+                    val first = ScanUiState.Review(preview.corrected, raw = preview.text)
+                    val initial = first.card(AddTeaForm())
+                    report("preview=$i ms=${SystemClock.elapsedRealtime()-start} title=${initial.name} weight=${initial.weight} check=${initial.checkWeight}")
                     val result = repo.ocr(bytes)
                     check(result is OcrResult.Recognized) { result.javaClass.simpleName }
-                    val page = ScanUiState.Review(result.corrected, raw = result.text)
+                    val page = first.refined(first, ScanUiState.Review(result.corrected, raw = result.text), AddTeaForm())
                     val card = page.card(AddTeaForm())
+                    report("variety=$i value=${card.variety} hint=${card.suggestedOrigin} recipe=${card.temperature} ${card.time}")
                     report("photo=$i ms=${SystemClock.elapsedRealtime()-start} title=${card.name.take(36)} " +
                         "weight=${card.weight} uncertain=${card.checkWeight} brand=${card.vendor.take(18)} " +
                         "origin=${card.origin.take(35)} type=${card.type} pinyin=${card.pinyin.take(38)}")
