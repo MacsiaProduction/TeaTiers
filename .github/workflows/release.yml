@@ -123,8 +123,8 @@ jobs:
           apksigner=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -1)
           "$apksigner" verify --verbose --print-certs "$out" | tee apksigner.out
           # The in-app updater pins the signer — capture its cert SHA-256 straight from the verifier.
-          certsha=$(awk -F': ' '/certificate SHA-256 digest/{gsub(/ /,"",$2); print tolower($2); exit}' apksigner.out)
-          if [ -z "$certsha" ]; then echo "::error::could not read signing-cert SHA-256 from apksigner"; exit 1; fi
+          certsha=$(awk -F': ' '/certificate SHA-256 digest:/{gsub(/ /,"",$NF); print tolower($NF); exit}' apksigner.out)
+          if [[ ! "$certsha" =~ ^[0-9a-f]{64}$ ]]; then echo "::error::could not read signing-cert SHA-256 from apksigner"; exit 1; fi
           # The auto-publish manifest for the in-app updater (decisions #119/#120): the server fetches the stable
           # releases/latest/download/latest.json and serves it at GET /api/v1/app/latest — so a tagged
           # release goes live to the in-app updater with no server env edit or redeploy. Shape must match
