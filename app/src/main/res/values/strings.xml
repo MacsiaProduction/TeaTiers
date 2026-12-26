@@ -322,6 +322,13 @@
     <!-- UX2-P2-14: shown when a scanned/pasted addition pushes the field past its character cap. -->
     <string name="source_text_truncated">Текст обрезан — превышен лимит символов.</string>
     <!-- OCR scan-the-label flow (slice 3). Opt-in per scan; the photo is sent for recognition and never stored. -->
+    <string name="scan_add_photo">+ Ещё фото этой упаковки (%1$d из %2$d)</string>
+    <string name="scan_limit">До четырёх фото на чай. Выберите меньше снимков.</string>
+    <string name="scan_failed">Не удалось обработать фото (%1$d). Проверьте карточку или попробуйте ещё раз.</string>
+    <string name="scan_type_conflict">На другом фото распознан другой тип чая (%1$s). Проверьте тип перед сохранением.</string>
+    <string name="scan_differences">На фото разные данные (%1$s). Проверьте первые значения и при необходимости исправьте их.</string>
+    <string name="scan_check_weight">Единица массы неясна. Проверьте значение %1$s или очистите поле.</string>
+    <string name="scan_checked">Подтверждаю значения в карточке</string>
     <string name="scan_card_title">Карточка чая</string>
     <string name="scan_name_hint">Введите название по тексту с упаковки\n%1$s</string>
     <string name="scan_black_hint">В китайской классификации привычный чёрный чай называют красным.</string>
@@ -337,9 +344,9 @@
     <string name="scan_more">Дополнить</string>
     <string name="scan_save">Сохранить чай</string>
     <string name="ocr_scan_label">Сканировать упаковку</string>
-    <string name="ocr_scan_source_title">Сканировать упаковку</string>
+    <string name="ocr_scan_source_title">Сначала выберите лицевую сторону, затем оборот или инструкцию</string>
     <string name="ocr_scan_source_camera">Сделать фото</string>
-    <string name="ocr_scan_source_gallery">Выбрать из галереи</string>
+    <string name="ocr_scan_source_gallery">Выбрать до 4 фото из галереи</string>
     <string name="ocr_cancel_scan">Отменить распознавание</string>
     <string name="ocr_recognizing_slow_hint">Это может занять до минуты…</string>
     <string name="ocr_review_title">Проверьте распознанный текст</string>

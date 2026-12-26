@@ -194,3 +194,30 @@ def test_a_successful_inference_re_arms_readiness(monkeypatch):
     r = client.post("/ocr", files={"file": ("x.png", _png(20, 20), "image/png")})
     assert r.status_code == 200
     assert app_module._ready is True
+
+
+def test_single_closeup_keeps_only_confident_extra_text(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    attempts = []
+
+    def engine(arr):
+        attempts.append(arr.shape)
+        if len(attempts) == 1:
+            return SimpleNamespace(txts=["ЧАЙ УЛУН", "YJYH"], boxes=np.array([
+                [[0, 0], [80, 20]], [[25, 30], [100, 54]],
+            ]))
+        return SimpleNamespace(txts=["УЛУН", "УЛУН", "ЧАЙ", "ОЛОЧНЫ", "500 г"], scores=[.98, .5, .99, .98, .99])
+
+    monkeypatch.setattr(app_module, "_engine", engine)
+    monkeypatch.setattr(app_module, "_ch_engine", None)
+    assert app_module._recognize(_png(600, 600)) == "ЧАЙ УЛУН YJYH УЛУН"
+    assert len(attempts) == 2
+
+    def fail_retry(arr):
+        if arr.shape[0] != 600:
+            raise OSError()
+        return SimpleNamespace(txts=["100r"], boxes=np.array([[[5, 5], [100, 30]]]))
+
+    monkeypatch.setattr(app_module, "_engine", fail_retry)
+    assert app_module._recognize(_png(600, 600)) == "100r"

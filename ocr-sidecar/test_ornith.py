@@ -107,3 +107,46 @@ class TestLabels(unittest.IsolatedAsyncioTestCase):
         request.assert_not_called()
         await ornith.enrich(self.photo, self.result, 10)
         self.assertEqual(self.result, {"text": "raw", "corrected": "Молочный улун\n100 г"})
+
+    def test_merge_and_split(self):
+        raw = "КИТАЙСКИЙ ЧАЙ УЛУН МОЛОЧНЫЙ YJYH 100r"
+        self.assertEqual(ornith.local_review(raw), "Молочный улун\n" + raw)
+        fields = {"name": "Молочный улу", "weight": "100 г"}
+        self.assertEqual(ornith._review(fields, raw, raw), "Молочный улун\n100 г\n" + raw)
+        self.assertNotIn("100 г", ornith._review(fields, "OCR", "Чай цена 100r"))
+        self.assertEqual(list(ornith._facts(fields, "Чай 100 rp")), ["100 г"])
+        self.assertEqual(list(ornith._facts(fields, "Цена 100 rp")), [])
+        self.assertEqual(list(ornith._facts(fields, "Чай 100F.")), ["100 г"])
+        self.assertEqual(list(ornith._facts(fields, "Чай 100F на 150 мл")), [])
+        self.assertEqual(list(ornith._facts(fields, "Чай 150F")), [])
+        self.assertEqual(ornith._complete_title("Молочный улу", "Молочный чай"), "Молочный улу")
+        raw = "凤牌红茶 凤牌金芽工夫红茶 净含量：100克"
+        self.assertTrue(ornith.local_review(raw).startswith("凤牌 • 金芽工夫红茶\n100克\n"))
+        self.assertTrue(ornith._review({"name": "凤牌金芽工夫红茶"}, raw, raw).startswith("凤牌 • 金芽工夫红茶\n"))
+        self.assertEqual(ornith._mark("甲牌红茶 乙牌红茶"), "")
+
+    @patch.object(ornith, "HOST", "100.64.0.1")
+    @patch.object(ornith.ssl, "create_default_context")
+    @patch.object(ornith.time, "sleep")
+    @patch.object(ornith.http.client, "HTTPSConnection")
+    def test_retry_connect_only(self, connection, sleep, context):
+        con = connection.return_value
+        con.connect.side_effect = [TimeoutError, None]
+        con.getresponse.return_value.status = 200
+        con.getresponse.return_value.read.return_value = b"{}"
+        self.assertEqual(ornith._request(b"x", "", 10), {})
+        self.assertEqual(con.connect.call_count, 2)
+        con.request.assert_called_once()
+        con.reset_mock()
+        con.connect.side_effect = None
+        con.getresponse.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            ornith._request(b"x", "", 10)
+        con.connect.assert_called_once()
+        con.request.assert_called_once()
+        con.reset_mock()
+        con.connect.side_effect = ornith.ssl.SSLCertVerificationError
+        with self.assertRaises(ornith.ssl.SSLCertVerificationError):
+            ornith._request(b"x", "", 10)
+        con.connect.assert_called_once()
+        con.request.assert_not_called()

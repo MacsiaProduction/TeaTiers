@@ -1262,4 +1262,111 @@ class AddTeaViewModelTest {
         assertEquals(ScanUiState.Idle, viewModel.scan.value)
         coVerify(exactly = 0) { catalogRepository.ocr(any()) }
     }
+
+    @Test
+    fun mergePartialScanAndConfirmConflictingWeight() = runTest {
+        coEvery { catalogRepository.ocr(any()) } returnsMany listOf(
+            OcrResult.Recognized("鐵觀音 净含量：50克", "鐵觀音\n50克\n茶"),
+            OcrResult.UnreadableImage,
+            OcrResult.Recognized("产地：福建省", "铁观音\n60 г · 5秒\n茶"),
+        )
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.scanLabels(List(3) { mockk<Uri>() })
+        advanceUntilIdle()
+        val review = vm.scan.value as ScanUiState.Review
+        assertEquals(2, review.count)
+        assertEquals(1, review.failed)
+        assertTrue(review.text.contains("60 г"))
+        val card = review.card(vm.form.value)
+        assertEquals("鐵觀音", card.name)
+        assertEquals(TeaType.OOLONG, card.type)
+        assertEquals("Фуцзянь · 福建省", card.origin)
+        assertEquals("50克", card.weight)
+        assertEquals("5秒", card.time)
+        assertEquals("50克 / 60 г", card.differences)
+        assertFalse(vm.applyScannedCard(card))
+        assertTrue(vm.applyScannedCard(card.copy(differences = "")))
+        assertEquals("50克 · 5秒", vm.form.value.notes)
+    }
+
+    @Test
+    fun cancelExtraPhotoAndKeepEdits() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val front = OcrResult.Recognized("чай", "Garden • Жасмин\n50 г\nчай")
+        coEvery { catalogRepository.ocr(any()) } returns front
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.scanLabel(mockk())
+        advanceUntilIdle()
+        val edited = (vm.scan.value as ScanUiState.Review).card(vm.form.value).copy(name = "Мой чай", weight = "")
+        vm.keepScanDraft(edited, "Мой текст")
+        val saved = vm.scan.value
+        coEvery { catalogRepository.ocr(any()) } coAnswers { gate.await(); front }
+        vm.scanLabel(mockk())
+        advanceUntilIdle()
+        vm.stopRecognition()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(saved, vm.scan.value)
+        vm.scanLabel(mockk())
+        advanceUntilIdle()
+        val review = vm.scan.value as ScanUiState.Review
+        assertTrue(review.text.startsWith("Мой текст"))
+        assertEquals("", review.card(vm.form.value).weight)
+        assertEquals("Мой чай", review.card(vm.form.value).name)
+    }
+
+    @Test
+    fun uncertainGramsNeedConfirmation() = runTest {
+        for (unit in listOf("r", "F", " rp")) {
+            val text = "Чай улун 100$unit"
+            val card = ScanUiState.Review("Улун\n100 г\n$text", raw = text).card(AddTeaForm())
+            assertFalse(card.ready)
+            assertTrue(card.copy(weight = "").ready)
+            assertTrue(card.copy(checkWeight = false).ready)
+        }
+        for (raw in listOf("Чай цена 100r", "Чай 100F на 150 мл", "100r", "Чай 100°F", "Чай 10r 20r")) {
+            assertEquals("", ScanUiState.Review("Улун", raw = raw).card(AddTeaForm()).weight)
+        }
+        val text = "Чай улун 100r"
+        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized(text, "Улун\n$text")
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.scanLabel(mockk())
+        advanceUntilIdle()
+        val card = (vm.scan.value as ScanUiState.Review).card(vm.form.value)
+        assertEquals("100 г", card.weight)
+        assertFalse(vm.applyScannedCard(card))
+        assertTrue(vm.applyScannedCard(card.copy(checkWeight = false)))
+    }
+
+    @Test
+    fun checkLimitBeforeDecodingAndDeduplicateUris() = runTest {
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.scanLabels(List(MaxScanPhotos + 1) { mockk<Uri>() })
+        advanceUntilIdle()
+        assertEquals(ScanUiState.Idle, vm.scan.value)
+        val same = mockk<Uri>()
+        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized("чай", "Жасмин")
+        vm.scanLabels(listOf(same, same))
+        advanceUntilIdle()
+        assertEquals(1, (vm.scan.value as ScanUiState.Review).count)
+        coVerify(exactly = 1) { catalogRepository.ocr(any()) }
+    }
+
+    @Test
+    fun brewingFromBackDoesNotSilentlyChangeTeaType() {
+        val form = AddTeaForm()
+        val back = ScanUiState.Review("名：红茶包 重量（称重重量50g） 保质期：540天 用85-95C左右开水泡5秒即可饮用")
+        val card = ScanUiState.Review("鐵觀音").append(back, form).card(form)
+        assertEquals("鐵觀音", card.name)
+        assertEquals("50g", card.weight)
+        assertEquals("85–95 °C", card.temperature)
+        assertEquals("5 сек", card.time)
+        assertEquals(TeaType.OOLONG, card.type)
+        assertEquals(TeaType.BLACK, card.conflictingType)
+        assertFalse(card.ready)
+        assertTrue(card.copy(conflictingType = null).ready)
+        for (invalid in listOf("存放温度85°C 540天", "用95~85°C泡5秒", "用85°C泡10", "用85°C泡0秒")) {
+            assertEquals("", ScanUiState.Review(invalid).card(form).time)
+        }
+    }
 }

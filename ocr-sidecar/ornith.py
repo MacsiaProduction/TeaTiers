@@ -44,10 +44,30 @@ def _request(image, raw, timeout):
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
     ctx.load_cert_chain("/tls/client.crt", "/tls/client.key")
-    con = http.client.HTTPSConnection(HOST, 18968, context=ctx, timeout=2.5)
+    # Only retry a transient failure BEFORE the POST. Never replay a label, change
+    # the peer, retry a bad certificate or extend the caller's deadline.
+    deadline = time.monotonic() + timeout
+    for attempt in range(2):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError()
+        con = http.client.HTTPSConnection(HOST, 18968, context=ctx, timeout=min(remaining, 1.5))
+        try:
+            con.connect()
+            break
+        except (TimeoutError, ConnectionError):
+            con.close()
+            if attempt or image is None or deadline - time.monotonic() < 1:
+                raise
+            time.sleep(.2)
+        except OSError:
+            con.close()
+            raise
     try:
-        con.connect()
-        con.sock.settimeout(timeout)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError()
+        con.sock.settimeout(remaining)
         if image is None:
             con.request("POST", "/v1/prepare", b"")
             return con.getresponse().status
@@ -81,6 +101,16 @@ _UNITS = {
 }
 
 
+# A clipped Cyrillic г often looks like r/F. Only consider an isolated trailing
+# quantity on a tea label, corroborated by the vision model (reviewed in Android).
+def _uncertain_grams(raw, number):
+    if not re.search(r"\b(?:чай|улун|пуэр|tea)\b|茶", raw, re.I):
+        return False
+    if re.search(r"цен[аы]|скидк|руб|₽|price|°\s*$", raw, re.I):
+        return False
+    return bool(re.search(r"(?:^|\s)" + re.escape(number) + r"\s*(?:rp|гp|рп|r|f)\.?(?:\s+улун)?\s*$", raw, re.I))
+
+
 def _facts(fields, raw):
     # A model may invent standard brewing instructions. Require the number(s)
     # together on the label, and reject promotional counts such as “40 cups”.
@@ -102,11 +132,14 @@ def _facts(fields, raw):
             value = nums[0] + " " + re.sub("^н", "п", match[1], flags=re.I)
         if key == "weight":
             kg = value.lower().endswith(("kg", "кг"))
-            suffix = r"(?:кг|kg)" if kg else r"(?:гр?|g|克|rp|гp|рп)"
+            suffix = r"(?:кг|kg)" if kg else r"(?:гр?|g|克)"
             printed = re.search(
                 r"(?<!\d)" + evidence + r"\s*" + suffix + r"(?![a-zа-я]|\s*(?:на|/|per)\s*\d)", raw, re.I
             )
-            if not printed and (kg or not re.search(r"(?:net\s*wt|净含量)\W*" + evidence + r"(?!\d)", raw, re.I)):
+            if not printed and (kg or not (
+                _uncertain_grams(raw, nums[0]) or
+                re.search(r"(?:net\s*wt|[净淨凈]含量)\W*" + evidence + r"(?!\d)", raw, re.I)
+            )):
                 continue
         if key == "temperature" and len(nums) == 1 and not re.search(
             r"(?<!\d)" + evidence + r"\s*(?:°|℃|[CС]\b)", raw, re.I
@@ -122,6 +155,24 @@ def _facts(fields, raw):
         yield value
 
 
+def _mark(text):
+    # A repeated mark with 牌 (brand) before the tea type, not a geographical prefix.
+    marks = set(re.findall(r"(?<![\u3400-\u9fff])([\u3400-\u9fff]{1,5}牌)(?:[红紅绿綠白黑黄黃]茶)(?![\u3400-\u9fff])", text))
+    return next(iter(marks)) if len(marks) == 1 else ""
+
+
+def _complete_title(name, raw):
+    # Fix a clipped final word only if both it and the preceding words have evidence.
+    head, _, tail = name.rpartition(" ")
+    if head and len(tail) >= 2 and head.casefold() in raw.casefold():
+        words = re.findall(r"[А-Яа-яЁё]+", raw)
+        candidates = {w.lower() for w in words if w.lower() in {"улун", "пуэр", "чай"}
+                      and w.lower().startswith(tail.lower()) and len(w) == len(tail) + 1}
+        if len(candidates) == 1:
+            return head + " " + candidates.pop()
+    return name
+
+
 def local_review(text):
     """Conservative heading for printed tea names when the GPU is unavailable."""
     titles = re.findall(r"(?<!\S)([\u3400-\u9fff]{2,15}茶)(?!\S)", text)
@@ -131,6 +182,11 @@ def local_review(text):
         if not candidates:
             return text
         title = max(candidates, key=len)
+        mark = _mark(text)
+        if mark:
+            if title.startswith(mark):
+                title = title[len(mark):]
+            title = f"{mark} • {title}"
         weight = re.search(r"(?:净含量|淨含量)(?:[（(]Net\s*Wt[）)])?\s*[:：]?\s*(\d{1,4}\s*(?:克|g))\b", text, re.I)
         if not weight and text == title:
             return text
@@ -139,6 +195,13 @@ def local_review(text):
     headline = re.search(r"\b[Чч]ай\s+[«“]?([А-ЯЁ][а-яё-]{3,})[»”]?(?=\s+из\s+|\s+[Чч]айный\s+район\b)", text)
     if headline:
         return headline[1] + "\n" + text
+    # A separated heading may repeat the category above a mixed-script OCR line.
+    split_title = re.search(r"\bчай\s+(улун|пуэр)\s+([а-яё]{4,24})\s+([A-Za-zА-Яа-яЁё]{4})\b", text, re.I)
+    if split_title:
+        kind, adjective, damaged = split_title.groups()
+        normalized = damaged.upper().translate(str.maketrans({"Y": "У", "J": "Л", "H": "Н"}))
+        if normalized == kind.upper():
+            return f"{adjective.capitalize()} {kind.lower()}\n{text}"
     # Tea bags often carry the variety first and a separate flavour at the end.
     pack = re.search(
         r"\b([А-ЯЁ]{3,24}) ЧАЙ ((?:ЗЕЛ[ЕЁ]НЫЙ|Ч[ЕЁ]РНЫЙ) БАЙХОВЫЙ) ([А-Яа-яЁё -]{3,42})$", text
@@ -164,7 +227,12 @@ def _review(fields, corrected, raw):
     title = re.match(r"^(?:[\w-]+\s+){0,2}[Чч]ай\s+[«“]?([А-ЯЁ][а-яё-]{3,})[»”]?\s+из\s+", raw)
     if title and title[1].casefold() not in name.casefold():
         return corrected
-    brand = _label(fields.get("brand"))
+    name = _complete_title(name, raw)
+    mark = _mark(raw)
+    brand = _label(fields.get("brand")) or mark
+    if mark and name.startswith(mark) and len(name) > len(mark) + 1:
+        name = name[len(mark):].strip()
+        brand = mark
     if brand and re.search(r"[\u3400-\u9fff]", brand):
         # A region inside a longer origin claim is not evidence of a brand.
         # Accept a separate mark, including a logo followed by a tea category.
@@ -176,7 +244,9 @@ def _review(fields, corrected, raw):
         # Neither label can itself contain a bullet (see _label).
         name = f"{brand} • {name}"
     facts = " · ".join(_facts(fields, raw))
-    if not facts and corrected.casefold().startswith(name.casefold()):
+    duplicate = corrected.casefold() == name.casefold()
+    prefix = corrected.casefold().startswith(name.casefold()) and not re.search(r"[\u3400-\u9fff]", name)
+    if not facts and (duplicate or prefix):
         return corrected
     return "\n".join(filter(None, (name, facts, corrected)))
 

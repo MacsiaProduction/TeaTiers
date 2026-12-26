@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.macsia.teatiers.data.db.TeaDatabase
@@ -23,6 +24,7 @@ import com.macsia.teatiers.ui.board.ScannedCardDialog
 import com.macsia.teatiers.ui.theme.TeaTiersTheme
 import com.macsia.teatiers.viewmodel.AddTeaForm
 import com.macsia.teatiers.viewmodel.ScanUiState
+import com.macsia.teatiers.viewmodel.append
 import com.macsia.teatiers.viewmodel.card
 import com.macsia.teatiers.viewmodel.toForm
 import com.macsia.teatiers.viewmodel.toTea
@@ -48,7 +50,8 @@ class ChineseLabelTest {
         try {
             runBlocking {
                 val form = AddTeaForm()
-                val preview = ScanUiState.Review("滇紅茶\n150克\n產地：雲南省").card(form)
+                val preview = ScanUiState.Review("滇紅茶")
+                    .append(ScanUiState.Review("滇红茶\n150克\n產地：雲南省"), form).card(form)
                 check(preview.nameRu == "Дянь Хун" && preview.pinyin == "diān hóng chá")
                 val tea = preview.copy(nameRu = "Мой Дянь Хун").applyTo(form).toTea()
                 val writer = open()
@@ -76,17 +79,22 @@ class ChineseLabelTest {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as MainActivity
         val confirmed = CountDownLatch(1)
+        val current = mutableStateOf(ScanUiState.Review("滇紅茶"))
         val form = AddTeaForm()
         try {
             instrumentation.runOnMainSync {
                 activity.setContent {
                     TeaTiersTheme {
                         ScannedCardDialog(
-                            review = ScanUiState.Review("滇紅茶\n150克\n產地：雲南省"),
+                            review = current.value,
+                            onAddPhoto = { card, text ->
+                                current.value = current.value.copy(draft = card, text = text)
+                                    .append(ScanUiState.Review("滇红茶\n150克\n產地：雲南省"), form)
+                            },
                             form = form, onCancel = {}, onSearch = {}, onUseText = {},
                             onConfirm = { card, save ->
                                 val sample = card.applyTo(form)
-                                if (save && sample.nameZh == "滇紅茶" && sample.nameRu == "Дянь Хун" &&
+                                if (save && card.weight == "150克" && sample.nameZh == "滇紅茶" && sample.nameRu == "Дянь Хун" &&
                                     sample.pinyin == "diān hóng chá" && sample.origin == "Юньнань · 雲南省"
                                 ) confirmed.countDown()
                             },
@@ -96,6 +104,7 @@ class ChineseLabelTest {
             }
             val automation = instrumentation.uiAutomation
             val deadline = SystemClock.elapsedRealtime() + 8000
+            val add = activity.getString(R.string.scan_add_photo, 1, 4)
             val save = activity.getString(R.string.scan_save)
             val labels = listOf("滇紅茶", "Дянь Хун", "diān hóng chá", "雲南省")
             var seen = emptyList<Boolean>()
@@ -111,11 +120,12 @@ class ChineseLabelTest {
                 if (root.packageName?.toString() != context.packageName) continue
                 val tree = nodes(root)
                 seen = labels.map { value -> tree.any { it.text?.contains(value) == true } }
-                if (!seen.all { it }) continue
-                var button = tree.firstOrNull { it.text?.toString() == save }
+                val target = if (current.value.count == 1) add else save
+                if (target == save && !seen.all { it }) continue
+                var button = tree.firstOrNull { it.text?.toString() == target }
                 while (button != null && !button.isClickable) button = button.parent
                 clicked = button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-                if (clicked) break
+                if (clicked && target == save) break
             }
             check(confirmed.await(2, TimeUnit.SECONDS)) { "Review fields=$seen clicked=$clicked" }
             report("review_ui=ok confirm=ok")

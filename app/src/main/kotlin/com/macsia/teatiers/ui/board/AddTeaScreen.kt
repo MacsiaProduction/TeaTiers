@@ -93,6 +93,7 @@ import com.macsia.teatiers.viewmodel.ExtendedRateDimensions
 import com.macsia.teatiers.viewmodel.PurchaseDraft
 import com.macsia.teatiers.viewmodel.PurchaseKind
 import com.macsia.teatiers.viewmodel.QuickRateDimensions
+import com.macsia.teatiers.viewmodel.MaxScanPhotos
 import com.macsia.teatiers.viewmodel.ScanUiState
 import com.macsia.teatiers.viewmodel.NameMaxLength
 import com.macsia.teatiers.viewmodel.SourceTextMaxLength
@@ -188,8 +189,8 @@ fun AddTeaScreen(
     var showScanChooser by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     val galleryLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia(),
-    ) { uri -> uri?.let(viewModel::scanLabel) }
+        ActivityResultContracts.PickMultipleVisualMedia(MaxScanPhotos),
+    ) { uris -> viewModel.scanLabels(uris) }
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture(),
     ) { success -> if (success) pendingCameraUri?.let(viewModel::scanLabel) }
@@ -316,7 +317,7 @@ fun AddTeaScreen(
                 // UX3-P1-6: while recognizing the button doubles as a Cancel — previously it was merely
                 // disabled and the only exit (system back) didn't stop the in-flight request.
                 OutlinedButton(
-                    onClick = { if (recognizing) viewModel.cancelScan() else showScanChooser = true },
+                    onClick = { if (recognizing) viewModel.stopRecognition() else showScanChooser = true },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     if (recognizing) {
@@ -718,11 +719,15 @@ fun AddTeaScreen(
         )
     }
 
-    (scanState as? ScanUiState.Review)?.let { review ->
+    (scanState as? ScanUiState.Review)?.takeUnless { showScanChooser }?.let { review ->
         ScannedCardDialog(
             review = review,
             form = form,
             onCancel = viewModel::cancelScan,
+            onAddPhoto = { card, text ->
+                viewModel.keepScanDraft(card, text)
+                showScanChooser = true
+            },
             onSearch = { name ->
                 if (viewModel.searchScannedName(name)) {
                     focusManager.clearFocus()

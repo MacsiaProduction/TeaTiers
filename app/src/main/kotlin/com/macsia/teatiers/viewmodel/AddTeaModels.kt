@@ -43,6 +43,8 @@ fun visibleExtendedDimensions(
     if (expanded) ExtendedRateDimensions
     else ExtendedRateDimensions.filter { (flavors[it] ?: 0) > 0 }
 
+const val MaxScanPhotos = 4
+
 /**
  * State of the "scan packaging" flow on the add form (slice 3). Idle = no scan; Recognizing = the
  * image is uploading/OCR'ing; Review = the recognized text is shown for the user to edit/confirm
@@ -56,6 +58,10 @@ sealed interface ScanUiState {
         val suggestions: List<String> = emptyList(),
         val raw: String = text,
         val exact: CatalogTea? = null,
+        val draft: ScannedCard? = null,
+        val count: Int = 1,
+        val failed: Int = 0,
+        val cleared: Set<kotlin.reflect.KProperty1<ScannedCard, String>> = emptySet(),
     ) : ScanUiState
 }
 

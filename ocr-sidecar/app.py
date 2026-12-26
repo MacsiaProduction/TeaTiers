@@ -188,6 +188,40 @@ class UnreadableImageError(Exception):
     problem, not a sidecar fault (UX2-P1-7): retrying later won't help, unlike a transport/engine error."""
 
 
+def _close_up(img, result):
+    """One bounded second view around a dubious line; preserve original OCR as evidence."""
+    boxes = getattr(result, "boxes", None)
+    if boxes is None:
+        return []
+    lines = result.txts or ()
+    # Prefer the name over a single damaged unit. Use an existing detector box,
+    # so the retry is independent of aspect ratio or label placement.
+    targets = [i for i, t in enumerate(lines) if re.search(r"\b[YУ][JЛ][YУ][HН]\b", t, re.I) and not re.search(r"улун", t, re.I)]
+    if not targets:
+        targets = [i for i, t in enumerate(lines) if re.fullmatch(r"\s*\d{1,4}\s*(?:rp|гp|рп|r|f)\.?\s*", t, re.I)]
+    if not targets:
+        return []
+    target = lines[targets[0]]
+    points = boxes[targets[0]]
+    left, top = np.min(points, axis=0)
+    right, bottom = np.max(points, axis=0)
+    dx, dy = max(10, (right - left) * .55), max(10, (bottom - top) * .55)
+    rect = (max(0, int(left-dx)), max(0, int(top-dy)), min(img.width, int(right+dx)), min(img.height, int(bottom+dy)))
+    crop = img.crop(rect)
+    if min(crop.size) < 8 or max(crop.size) >= 960:
+        return []
+    scale = min(3, 960 / max(crop.size))
+    zoom = crop.resize(tuple(round(x * scale) for x in crop.size), Image.Resampling.BICUBIC)
+    view = _engine(np.array(zoom))
+    # Do not feed partial neighbouring words or a different number back into the model.
+    digits = re.search(r"\d+", target)
+    expected = digits[0] + r"\s*(?:гр?|g)\.?" if digits else r"улун"
+    extra = [t for t, score in zip(view.txts or (), view.scores or ())
+             if score >= .85 and t not in lines and re.fullmatch(expected, t.strip(), re.I)]
+    log.info("label closeup: %d additional lines", len(extra))
+    return extra[:6]
+
+
 def _recognize(image_bytes: bytes) -> str:
     """Runs on the worker subprocess. Returns the concatenated recognized text (length-capped)."""
     try:
@@ -196,6 +230,7 @@ def _recognize(image_bytes: bytes) -> str:
         raise UnreadableImageError(str(exc)) from None
     img = _maybe_upscale(img)
     arr = np.array(img)
+    started = time.monotonic()
     result = _engine(arr)
     txts = list(getattr(result, "txts", None) or ())
     # Keep the Cyrillic engine authoritative for Latin/Russian text. The CH
@@ -208,6 +243,11 @@ def _recognize(image_bytes: bytes) -> str:
                     txts.append(line)
         except Exception as exc:
             log.warning("Chinese OCR unavailable: %s", type(exc).__name__)
+    if time.monotonic() - started < INFERENCE_DEADLINE_S / 2:
+        try:
+            txts.extend(_close_up(img, result))
+        except Exception as exc:
+            log.warning("Label close-up unavailable: %s", type(exc).__name__)
     return " ".join(str(t) for t in txts)[:MAX_TEXT_CHARS]
 
 

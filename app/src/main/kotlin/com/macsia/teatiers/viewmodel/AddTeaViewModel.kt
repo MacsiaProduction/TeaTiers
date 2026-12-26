@@ -96,6 +96,7 @@ class AddTeaViewModel @Inject constructor(
     /** The in-flight scan coroutine, tracked so [cancelScan] can abort it (UX3-P1-6) and [bind] can
      *  clear it — otherwise a scan started for one tea leaks into a re-bound session (UX3-P1-5). */
     private var scanJob: Job? = null
+    private var pendingReview: ScanUiState.Review? = null
 
     /**
      * Catalog search box (add mode only). Typing here queries the shared catalog; picking a result
@@ -326,49 +327,70 @@ class AddTeaViewModel @Inject constructor(
      * review/edit ([ScanUiState.Review]) before choosing search or description. Failures clear the spinner
      * and explain via a snackbar; the image is never persisted locally.
      */
-    fun scanLabel(uri: Uri) {
-        if (_scan.value == ScanUiState.Recognizing) return // a scan is already in flight
+    fun scanLabel(uri: Uri) = scanLabels(listOf(uri))
+
+    fun keepScanDraft(card: ScannedCard, text: String) {
+        val review = _scan.value as? ScanUiState.Review ?: return
+        _scan.value = review.withEdits(card, text, _form.value)
+    }
+
+    fun scanLabels(uris: List<Uri>) {
+        if (_scan.value == ScanUiState.Recognizing || uris.isEmpty()) return
+        val previous = _scan.value as? ScanUiState.Review
+        val photos = uris.distinct()
+        if (photos.size + (previous?.count ?: 0) > MaxScanPhotos) {
+            eventHost.emit(ShowSnackbar(R.string.scan_limit))
+            return
+        }
+        pendingReview = previous
+        _scan.value = ScanUiState.Recognizing
         scanJob = viewModelScope.launch {
-            _scan.value = ScanUiState.Recognizing
-            val bytes = imageReader.read(uri)
-            if (bytes == null) {
-                eventHost.emit(ShowSnackbar(R.string.ocr_error))
-                _scan.value = ScanUiState.Idle
-                return@launch
+            var review = previous
+            var failures = 0
+            var message = R.string.ocr_error
+            for (uri in photos) {
+                val result = imageReader.read(uri)?.let { catalogRepository.ocr(it) } ?: OcrResult.Error
+                if (result is OcrResult.Recognized && result.corrected.isNotBlank()) {
+                    val page = reviewPage(result)
+                    review = review?.append(page, _form.value) ?: page
+                    continue
+                }
+                message = when (result) {
+                    is OcrResult.Recognized -> R.string.ocr_no_text
+                    OcrResult.Offline -> R.string.ocr_offline
+                    OcrResult.TooLarge -> R.string.ocr_image_too_large
+                    OcrResult.UnreadableImage -> R.string.ocr_unreadable_image
+                    OcrResult.Unavailable -> R.string.ocr_unavailable
+                    OcrResult.RateLimited -> R.string.ocr_rate_limited
+                    OcrResult.Error -> R.string.ocr_error
+                }
+                failures++
+                if (result == OcrResult.RateLimited || result == OcrResult.Offline) {
+                    failures = photos.size - ((review?.count ?: 0) - (previous?.count ?: 0))
+                    break
+                }
             }
-            when (val result = catalogRepository.ocr(bytes)) {
-                is OcrResult.Recognized ->
-                    // Prefill the review with the dictionary-corrected text (decision #125) — a cleaner
-                    // start for the user, which then becomes sourceText -> enrichment context.
-                    if (result.corrected.isBlank()) {
-                        eventHost.emit(ShowSnackbar(R.string.ocr_no_text))
-                        _scan.value = ScanUiState.Idle
-                    } else {
-                        val suggestions = if (_editingTeaId.value == null) {
-                            catalogRepository.suggestNames(result.text, result.corrected)
-                        } else emptyList()
-                        val review = ScanUiState.Review(result.corrected, suggestions, result.text)
-                        val zh = review.printedName()
-                        _scan.value = if (zh.isEmpty() || _editingTeaId.value != null) review
-                        else {
-                            val match = catalogRepository.cachedChineseName(zh)
-                                ?: chineseKey(zh).takeIf { it != zh }?.let { catalogRepository.cachedChineseName(it) }
-                            review.copy(exact = match)
-                        }
-                    }
-                OcrResult.Offline -> failScan(R.string.ocr_offline)
-                OcrResult.TooLarge -> failScan(R.string.ocr_image_too_large)
-                OcrResult.UnreadableImage -> failScan(R.string.ocr_unreadable_image)
-                OcrResult.Unavailable -> failScan(R.string.ocr_unavailable)
-                OcrResult.RateLimited -> failScan(R.string.ocr_rate_limited)
-                OcrResult.Error -> failScan(R.string.ocr_error)
-            }
+            pendingReview = null
+            if (review == null) eventHost.emit(ShowSnackbar(message))
+            _scan.value = review?.copy(failed = failures) ?: ScanUiState.Idle
         }
     }
 
-    private fun failScan(messageRes: Int) {
-        eventHost.emit(ShowSnackbar(messageRes))
-        _scan.value = ScanUiState.Idle
+    private suspend fun reviewPage(result: OcrResult.Recognized): ScanUiState.Review {
+        val adding = _editingTeaId.value == null
+        val suggestions = if (adding) catalogRepository.suggestNames(result.text, result.corrected) else emptyList()
+        val review = ScanUiState.Review(result.corrected, suggestions, result.text)
+        val zh = review.printedName()
+        if (zh.isEmpty() || !adding) return review
+        val match = catalogRepository.cachedChineseName(zh)
+            ?: chineseKey(zh).takeIf { it != zh }?.let { catalogRepository.cachedChineseName(it) }
+        return review.copy(exact = match)
+    }
+
+    fun stopRecognition() {
+        val previous = pendingReview
+        cancelScan()
+        if (previous != null) _scan.value = previous
     }
 
     /**
@@ -405,12 +427,13 @@ class AddTeaViewModel @Inject constructor(
     fun cancelScan() {
         scanJob?.cancel()
         scanJob = null
+        pendingReview = null
         _scan.value = ScanUiState.Idle
     }
 
     fun applyScannedCard(card: ScannedCard): Boolean {
         if (_scan.value !is ScanUiState.Review || _editingTeaId.value != null ||
-            _isSaving.value || _formLoading.value || card.name.isBlank()
+            _isSaving.value || _formLoading.value || !card.ready
         ) return false
         // Reusing a catalog-linked sample would discard the reviewed package data.
         if (_form.value.catalogTeaId != null) forceNew = true

@@ -36,6 +36,7 @@ import com.macsia.teatiers.R
 import com.macsia.teatiers.domain.model.TeaType
 import com.macsia.teatiers.viewmodel.AddTeaForm
 import com.macsia.teatiers.viewmodel.NameMaxLength
+import com.macsia.teatiers.viewmodel.MaxScanPhotos
 import com.macsia.teatiers.viewmodel.ScanUiState
 import com.macsia.teatiers.viewmodel.ScannedCard
 import com.macsia.teatiers.viewmodel.SourceTextMaxLength
@@ -48,12 +49,14 @@ private val cardSaver = listSaver<ScannedCard, String>(
         listOf(
             it.name, it.vendor, it.type.name, it.weight, it.bags, it.temperature, it.time, it.dose,
             it.chinese.toString(), it.nameRu, it.pinyin, it.origin, it.generated.ru, it.generated.pinyin,
+            it.checkWeight.toString(), it.differences, it.conflictingType?.name.orEmpty(),
         )
     },
     restore = {
         ScannedCard(
             it[0], it[1], TeaType.valueOf(it[2]), it[3], it[4], it[5], it[6], it[7],
-            it[8].toBoolean(), it[9], it[10], it[11], TeaNames(it[12], it[13]),
+            it[8].toBoolean(), it[9], it[10], it[11], TeaNames(it[12], it[13]), it[14].toBoolean(), it[15],
+            it[16].takeIf(String::isNotBlank)?.let(TeaType::valueOf),
         )
     },
 )
@@ -65,13 +68,14 @@ internal fun ScannedCardDialog(
     onCancel: () -> Unit,
     onSearch: (String) -> Unit,
     onUseText: (String) -> Unit,
+    onAddPhoto: ((ScannedCard, String) -> Unit)? = null,
     onConfirm: (ScannedCard, Boolean) -> Unit,
 ) {
     var card by rememberSaveable(review.text, stateSaver = cardSaver) { mutableStateOf(review.card(form)) }
     var showText by rememberSaveable(review.text) { mutableStateOf(false) }
     var transcript by rememberSaveable(review.text) { mutableStateOf(review.text) }
     val showOrigin = remember(review) { card.chinese || form.origin.isBlank() && card.origin.isNotBlank() }
-    val valid = card.name.isNotBlank()
+    val valid = card.ready
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.imePadding().padding(12.dp).widthIn(max = 680.dp).fillMaxWidth(),
@@ -87,7 +91,27 @@ internal fun ScannedCardDialog(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (!valid) {
+                    if (onAddPhoto != null && review.count < MaxScanPhotos) {
+                        TextButton(onClick = { onAddPhoto(card, transcript) }) {
+                            Text(stringResource(R.string.scan_add_photo, review.count, MaxScanPhotos))
+                        }
+                    }
+                    if (review.failed > 0) {
+                        Text(stringResource(R.string.scan_failed, review.failed), color = MaterialTheme.colorScheme.error)
+                    }
+                    card.conflictingType?.let { other ->
+                        Text(
+                            stringResource(R.string.scan_type_conflict, stringResource(other.labelRes)),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (card.differences.isNotEmpty()) {
+                        Text(stringResource(R.string.scan_differences, card.differences), color = MaterialTheme.colorScheme.error)
+                    }
+                    if (card.checkWeight && card.weight.isNotBlank()) {
+                        Text(stringResource(R.string.scan_check_weight, card.weight), color = MaterialTheme.colorScheme.error)
+                    }
+                    if (card.name.isBlank()) {
                         Text(
                             stringResource(R.string.scan_name_hint, review.text.take(160)),
                             style = MaterialTheme.typography.bodySmall,
@@ -173,6 +197,11 @@ internal fun ScannedCardDialog(
                         TextButton(onClick = { onUseText(transcript) }, enabled = transcript.isNotBlank()) {
                             Text(stringResource(R.string.ocr_use))
                         }
+                    }
+                }
+                if (card.conflictingType != null || card.differences.isNotEmpty() || card.checkWeight && card.weight.isNotBlank()) {
+                    TextButton(onClick = { card = card.copy(checkWeight = false, differences = "", conflictingType = null) }) {
+                        Text(stringResource(R.string.scan_checked))
                     }
                 }
                 Row(
