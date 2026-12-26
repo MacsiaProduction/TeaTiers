@@ -20,5 +20,5 @@ fi
 echo "626f9f90627402a6bf4a999111d0fbd69b5fcca7aa8ba089d69e5f10e8858e1d  $proj" | sha256sum -c -
 exec env -i HOME="$HOME" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="/run/user/$UID" LD_LIBRARY_PATH="$bin" "$bin/llama-server" \
     --host 127.0.0.1 --port 18967 --model "$model" --mmproj "$proj" \
-    --ctx-size 8192 --parallel 1 --device Vulkan0 --gpu-layers all --threads 3 --threads-batch 4 \
+    --load-mode none --ctx-size 8192 --parallel 1 --device Vulkan0 --gpu-layers all --threads 3 --threads-batch 4 \
     --sleep-idle-seconds 180 --image-max-tokens 1024 --no-webui --jinja --chat-template-kwargs '{"enable_thinking":false}' --no-warmup "$@"

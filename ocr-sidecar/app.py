@@ -18,6 +18,7 @@ import asyncio
 import logging
 import multiprocessing
 import os
+import re
 import time
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -30,13 +31,14 @@ from PIL import Image
 import io
 
 from description_correct import correct_description
-from ornith import enrich
+from ornith import enrich, local_review, prepare
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("ocr-sidecar")
 
 MODELS_DIR = os.environ.get("OCR_MODELS_DIR", "/opt/ocr-models")
 REC_MODEL = os.path.join(MODELS_DIR, "eslav_PP-OCRv5_rec_mobile.onnx")
+CH_MODEL = os.path.join(MODELS_DIR, "ch_PP-OCRv5_rec_mobile.onnx")
 DET_MODEL = os.path.join(MODELS_DIR, "ch_PP-OCRv5_det_mobile.onnx")
 # Angle-cls is OFF at inference, but RapidOCR still constructs (and would DOWNLOAD) the cls model at
 # init — so we bake it and pass Cls.model_path to keep the runtime egress-free / read-only-safe.
@@ -70,6 +72,7 @@ INFERENCE_DEADLINE_S = 15.0
 _MP = multiprocessing.get_context("spawn")
 _executor: ProcessPoolExecutor | None = None
 _engine = None  # built per-worker by `_init_worker`; the parent process never holds the model
+_ch_engine = None
 _ready = False  # parent-side readiness (the parent's `_engine` stays None now that inference forked out)
 # Serialize inference to the single worker at the asyncio level (review N6): the server permits a few
 # in-flight /ocr requests (OcrProperties.maxConcurrent), but only ONE may hold the worker at a time, so
@@ -79,7 +82,7 @@ _ready = False  # parent-side readiness (the parent's `_engine` stays None now t
 _lock = asyncio.Lock()
 
 
-def _build_engine():
+def _build_engine(chinese=False):
     from rapidocr import LangDet, LangRec, ModelType, OCRVersion, RapidOCR
 
     return RapidOCR(
@@ -93,8 +96,8 @@ def _build_engine():
             "Det.model_type": ModelType.MOBILE,
             "Det.limit_side_len": 960,
             "Det.limit_type": "max",
-            "Rec.model_path": REC_MODEL,
-            "Rec.lang_type": LangRec.ESLAV,
+            "Rec.model_path": CH_MODEL if chinese else REC_MODEL,
+            "Rec.lang_type": LangRec.CH if chinese else LangRec.ESLAV,
             "Rec.ocr_version": OCRVersion.PPOCRV5,
             "Rec.model_type": ModelType.MOBILE,
             "EngineConfig.onnxruntime.intra_op_num_threads": 2,
@@ -108,8 +111,9 @@ def _init_worker() -> None:
     """ProcessPoolExecutor initializer — runs ONCE per worker process. Builds + warms the engine (and
     the corrector's lazy pymorphy3 dictionary) so the worker is ready before its first real request.
     A missing model here raises, which surfaces as a BrokenProcessPool on the first submit."""
-    global _engine
+    global _engine, _ch_engine
     _engine = _build_engine()
+    _ch_engine = _build_engine(chinese=True)
     _engine(np.full((48, 160, 3), 255, dtype=np.uint8))  # warm the ONNX graph
     correct_description("тест")  # warm the corrector's lazily-loaded Russian dictionary
 
@@ -193,9 +197,17 @@ def _recognize(image_bytes: bytes) -> str:
     img = _maybe_upscale(img)
     arr = np.array(img)
     result = _engine(arr)
-    txts = getattr(result, "txts", None)
-    if not txts:
-        return ""
+    txts = list(getattr(result, "txts", None) or ())
+    # Keep the Cyrillic engine authoritative for Latin/Russian text. The CH
+    # recognizer otherwise adds plausible-looking Latin imitations of Cyrillic.
+    if _ch_engine is not None:
+        try:
+            ch = _ch_engine(arr)
+            for line, score in zip(ch.txts or (), ch.scores or ()):
+                if score >= .85 and re.search(r"[\u3400-\u9fff]{2}", line) and line not in txts:
+                    txts.append(line)
+        except Exception as exc:
+            log.warning("Chinese OCR unavailable: %s", type(exc).__name__)
     return " ".join(str(t) for t in txts)[:MAX_TEXT_CHARS]
 
 
@@ -216,10 +228,10 @@ def _warmup_probe() -> bool:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     global _executor, _ready
-    for p in (REC_MODEL, DET_MODEL, CLS_MODEL):
+    for p in (REC_MODEL, CH_MODEL, DET_MODEL, CLS_MODEL):
         if not os.path.exists(p):
             raise RuntimeError(f"OCR model missing: {p} (was the image built with fetch_models.sh?)")
-    log.info("Starting OCR worker (eslav PP-OCRv5 rec + mobile det, cls off)…")
+    log.info("Starting OCR worker (eslav + Chinese PP-OCRv5 rec, cls off)…")
     _executor = _new_executor()
     # Force the worker to spawn + build/warm its engine + the corrector dictionary before we serve.
     ok = await asyncio.get_event_loop().run_in_executor(_executor, _warmup_probe)
@@ -257,6 +269,7 @@ async def ocr(request: Request, file: UploadFile = File(...)) -> JSONResponse:
     # never cancel a concurrently-submitted sibling's future (which would surface as an unhandled
     # CancelledError → 500). Other in-flight requests wait here, not on the pool.
     async with _lock:
+        prepare()
         try:
             result = await asyncio.wait_for(
                 asyncio.get_event_loop().run_in_executor(_executor, _recognize_and_correct, data),
@@ -287,6 +300,9 @@ async def ocr(request: Request, file: UploadFile = File(...)) -> JSONResponse:
     # A successful inference proves the worker is warmed (re-arms readiness after a respawn; OCR-P2-1).
     _ready = True
     # Keep raw OCR intact and leave headroom for the backend's 20 s read timeout.
+    plain = result["corrected"]
     await enrich(data, result, 17.0 - (time.monotonic() - started))
+    if result["corrected"] == plain:
+        result["corrected"] = local_review(plain)
     log.info("ocr ok: %d bytes -> %d chars in %d ms", len(data), len(result["text"]), int(1000 * (time.monotonic() - started)))
     return JSONResponse(result)

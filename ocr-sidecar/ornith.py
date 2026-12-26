@@ -18,6 +18,7 @@ HOST = os.getenv("ORNITH_HOST")
 log = logging.getLogger("ocr-sidecar")
 _busy = asyncio.Lock()
 _retry_after = 0.0
+_last_success = 0.0
 
 
 def _jpeg(data):
@@ -47,6 +48,9 @@ def _request(image, raw, timeout):
     try:
         con.connect()
         con.sock.settimeout(timeout)
+        if image is None:
+            con.request("POST", "/v1/prepare", b"")
+            return con.getresponse().status
         body = json.dumps({"jpeg": base64.b64encode(image).decode("ascii"), "ocr": raw[:512]}).encode()
         con.request("POST", "/v1/label", body, {"Content-Type": "application/json"})
         reply = con.getresponse()
@@ -118,6 +122,37 @@ def _facts(fields, raw):
         yield value
 
 
+def local_review(text):
+    """Conservative heading for printed tea names when the GPU is unavailable."""
+    titles = re.findall(r"(?<!\S)([\u3400-\u9fff]{2,15}茶)(?!\S)", text)
+    if titles:
+        # A category or a logo often precedes a more specific product name.
+        candidates = [s for s in titles if not s.startswith(("正宗", "特级", "特級"))]
+        if not candidates:
+            return text
+        title = max(candidates, key=len)
+        weight = re.search(r"(?:净含量|淨含量)(?:[（(]Net\s*Wt[）)])?\s*[:：]?\s*(\d{1,4}\s*(?:克|g))\b", text, re.I)
+        if not weight and text == title:
+            return text
+        return "\n".join(filter(None, (title, weight[1] if weight else "", text)))
+    # A product headline can disagree with the smaller text on the pictured bag.
+    headline = re.search(r"\b[Чч]ай\s+[«“]?([А-ЯЁ][а-яё-]{3,})[»”]?(?=\s+из\s+|\s+[Чч]айный\s+район\b)", text)
+    if headline:
+        return headline[1] + "\n" + text
+    # Tea bags often carry the variety first and a separate flavour at the end.
+    pack = re.search(
+        r"\b([А-ЯЁ]{3,24}) ЧАЙ ((?:ЗЕЛ[ЕЁ]НЫЙ|Ч[ЕЁ]РНЫЙ) БАЙХОВЫЙ) ([А-Яа-яЁё -]{3,42})$", text
+    )
+    if pack:
+        return f"{pack[1]} • {pack[2].capitalize()} {pack[3]}\n{text}"
+    variety = re.search(r"\b([А-ЯЁа-яё-]{3,25} (?:[Чч][её]рный чай|[Зз]ел[её]ный чай|улун))\b", text)
+    if variety:
+        title = variety[1]
+        if text != title and (text.count(title) > 1 or f"» {title}" in text):
+            return f"{title}\n{text}"
+    return text
+
+
 def _review(fields, corrected, raw):
     if not isinstance(fields, dict):
         return corrected
@@ -130,6 +165,12 @@ def _review(fields, corrected, raw):
     if title and title[1].casefold() not in name.casefold():
         return corrected
     brand = _label(fields.get("brand"))
+    if brand and re.search(r"[\u3400-\u9fff]", brand):
+        # A region inside a longer origin claim is not evidence of a brand.
+        # Accept a separate mark, including a logo followed by a tea category.
+        mark = r"(?<![\u3400-\u9fff])" + re.escape(brand) + r"(?:[红紅绿綠白黑黄黃]茶)?(?![\u3400-\u9fff])"
+        if not re.search(mark, raw):
+            brand = ""
     if brand and brand.casefold() not in name.casefold():
         # A bullet separates the brand from the title in the editable review.
         # Neither label can itself contain a bullet (see _label).
@@ -140,8 +181,23 @@ def _review(fields, corrected, raw):
     return "\n".join(filter(None, (name, facts, corrected)))
 
 
+def _prepare():
+    try:
+        _request(None, "", 1)
+    except Exception:
+        # Optional optimization. An older gateway or a transient error must
+        # never suppress the actual label request.
+        pass
+
+
+def prepare():
+    now = time.monotonic()
+    if HOST and not _busy.locked() and now >= _retry_after and (not _last_success or now - _last_success > 80):
+        asyncio.get_running_loop().run_in_executor(None, _prepare)
+
+
 async def enrich(data, result, budget):
-    global _retry_after
+    global _retry_after, _last_success
     if not HOST or budget < 1 or _busy.locked() or time.monotonic() < _retry_after:
         return
     async with _busy:
@@ -151,6 +207,7 @@ async def enrich(data, result, budget):
                 if not jpeg:
                     return
                 fields = await asyncio.to_thread(_request, jpeg, result["text"], budget)
+                _last_success = time.monotonic()
                 review = _review(fields, result["corrected"], result["text"])
                 log.info("label engine=%s", "ornith+rapidocr" if review != result["corrected"] else "rapidocr")
                 result["corrected"] = review

@@ -10,11 +10,38 @@ import ornith
 class TestLabels(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         ornith._retry_after = 0
+        ornith._last_success = 0
         self.result = {"text": "raw", "corrected": "100 г"}
         self.original = dict(self.result)
         buf = io.BytesIO()
         Image.new("RGB", (1600, 800)).save(buf, "JPEG", exif=b"Exif\0\0private")
         self.photo = buf.getvalue()
+
+    def test_local_headings_preserve_ocr_and_ignore_uncertain_weights(self):
+        text = "Black tea 红茶 金芽工夫红茶 净含量（NetWt）：150克"
+        self.assertEqual(ornith.local_review(text), "金芽工夫红茶\n150克\n" + text)
+        text = "滇紅茶 正宗凤庆滇红茶 净含量：80光"
+        self.assertEqual(ornith.local_review(text), "滇紅茶\n" + text)
+        self.assertEqual(ornith.local_review("净含量：50克"), "净含量：50克")
+        text = "Листовой чай Сэнтя из Японии"
+        self.assertEqual(ornith.local_review(text), "Сэнтя\n" + text)
+        text = "20 пакетиков МАРКА ЧАЙ ЗЕЛЁНЫЙ БАЙХОВЫЙ Лимон"
+        self.assertEqual(ornith.local_review(text), "МАРКА • Зелёный байховый Лимон\n" + text)
+        text = "Чай «Купаж» жасминовый черный чай"
+        self.assertEqual(ornith.local_review(text), "жасминовый черный чай\n" + text)
+        self.assertEqual(ornith.local_review("подарок зеленый чай"), "подарок зеленый чай")
+
+    @patch.object(ornith, "HOST", "100.64.0.1")
+    async def test_prepare_skips_warm_and_unavailable_hosts(self):
+        import asyncio
+        with patch.object(asyncio.get_running_loop(), "run_in_executor") as submit:
+            ornith.prepare()
+            ornith._last_success = ornith.time.monotonic()
+            ornith.prepare()
+            ornith._last_success = 0
+            ornith._retry_after = ornith.time.monotonic() + 10
+            ornith.prepare()
+            submit.assert_called_once_with(None, ornith._prepare)
 
     def test_strip_metadata(self):
         data = ornith._jpeg(self.photo)
@@ -36,7 +63,12 @@ class TestLabels(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ornith._review(fields, raw, raw),
                          "Garden • Жасмин\n50 г · 25 пакетиков · 80–85 °C · 4–5 минут · 1 г на 100 мл\n" + raw)
         self.assertEqual(ornith._review({"name": "金芽工夫红茶", "brand": "凤牌", "weight": "100克"},
-                                        "tea", "(Net Wt) 100"), "凤牌 • 金芽工夫红茶\n100克\ntea")
+                                        "tea", "凤牌红茶 (Net Wt) 100"), "凤牌 • 金芽工夫红茶\n100克\ntea")
+
+    def test_origin_does_not_count_as_a_brand(self):
+        fields = {"name": "滇紅茶", "brand": "凤庆"}
+        self.assertEqual(ornith._review(fields, "OCR", "正宗凤庆滇红茶"), "滇紅茶\nOCR")
+        self.assertEqual(ornith._review(fields, "OCR", "凤庆 滇紅茶"), "凤庆 • 滇紅茶\nOCR")
 
     def test_no_invented_units_or_advertising_counts(self):
         bad = dict(name="Жасмин", weight="100 кг", bags="40", temperature="100 °C",

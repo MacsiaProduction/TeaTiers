@@ -20,6 +20,14 @@ def _png(width: int, height: int, color=(200, 200, 200)) -> bytes:
     return buf.getvalue()
 
 
+def test_secondary_recognizer_keeps_only_confident_han_lines(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(app_module, "_engine", lambda arr: SimpleNamespace(txts=["Улун"]))
+    monkeypatch.setattr(app_module, "_ch_engine", lambda arr: SimpleNamespace(
+        txts=["YnyH", "红茶", "滇紅茶", "滇紅茶"], scores=[.99, .61, .98, .99]))
+    assert app_module._recognize(_png(500, 500)) == "Улун 滇紅茶"
+
+
 def test_empty_file_returns_400():
     r = client.post("/ocr", files={"file": ("x.png", b"", "image/png")})
     assert r.status_code == 400
