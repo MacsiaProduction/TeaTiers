@@ -1064,6 +1064,73 @@ class AddTeaViewModelTest {
     }
 
     @Test
+    fun `review sends the edited sample to the normal save path once`() = runTest {
+        val text = "Garden • Жасмин\n50 г · 25 пакетиков · 80–85 °C · 4–5 минут · 1 г на 100 мл\nЗелёный чай"
+        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized("raw", text)
+        coEvery { repository.addTea(any(), any(), any()) } returns AddedTea("tea-1", created = true)
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.bind(boardId = "b")
+        vm.update { it.copy(notes = "Моя заметка", tierId = "s", sourceText = "Описание") }
+        val initial = vm.form.value
+        vm.scanLabel(mockk())
+        advanceUntilIdle()
+        val preview = (vm.scan.value as ScanUiState.Review).card(initial)
+        assertEquals(ScannedCard("Жасмин", "Garden", TeaType.GREEN, "50 г", "25 пакетиков", "80–85 °C", "4–5 минут", "1 г на 100 мл"), preview)
+        assertFalse(vm.applyScannedCard(preview.copy(name = " ")))
+        assertEquals(initial, vm.form.value)
+        val corrected = preview.copy(name = "Белый жасмин", type = TeaType.WHITE, weight = "60 г", bags = "")
+        repeat(2) { if (vm.applyScannedCard(corrected)) vm.submit {} }
+        advanceUntilIdle()
+        coVerify(exactly = 1) {
+            repository.addTea(eq("b"), match {
+                it.nameRu == "Белый жасмин" && it.type == TeaType.WHITE && it.vendor == "Garden" &&
+                    it.notes == "Моя заметка\n60 г · 80–85 °C · 4–5 минут · 1 г на 100 мл"
+            }, eq("s"))
+        }
+        assertEquals("Описание", vm.form.value.sourceText)
+        assertEquals(ScanUiState.Idle, vm.scan.value)
+    }
+
+    @Test
+    fun `a Chinese scan uses the Chinese name field and is safe to cancel`() = runTest {
+        val text = "春 • 金芽红茶\n100克\nTea"
+        coEvery { catalogRepository.ocr(any()) } returns OcrResult.Recognized("Tea", text)
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.bind(boardId = "b")
+        vm.scanLabel(mockk())
+        advanceUntilIdle()
+        val preview = (vm.scan.value as ScanUiState.Review).card(vm.form.value)
+        val result = preview.applyTo(vm.form.value)
+        assertEquals("金芽红茶", result.nameZh)
+        assertEquals("", result.nameRu)
+        assertEquals("100克", result.notes)
+        assertEquals(TeaType.BLACK, result.type)
+        vm.cancelScan()
+        assertFalse(vm.applyScannedCard(preview))
+        assertEquals(AddTeaForm(), vm.form.value)
+    }
+
+    @Test
+    fun `bag counts tolerate OCR letter errors but not conflicting amounts or advertising`() {
+        fun bags(text: String) = ScanUiState.Review(text).card(AddTeaForm()).bags
+        assertEquals("25 пакетиков", bags("25 накетнков с конвертом"))
+        assertEquals("20 пакетиков", bags("Garden • Жасмин\n20 пакетиков\n20 пакетиков чая"))
+        assertEquals("", bags("20 пакетиков или 50 пакетиков"))
+        assertEquals("", bags("40 чашек 30 г"))
+    }
+
+    @Test
+    fun `plain OCR preserves existing draft fields and never auto saves marketing text`() {
+        val raw = ScanUiState.Review("25 пакетиков 10 г скидка 99%")
+        assertEquals("", raw.card(AddTeaForm()).name)
+        val form = AddTeaForm(nameEn = "Earl Grey", vendor = "Shop", notes = "Original", catalogTeaId = 12L)
+        val draft = raw.card(form)
+        assertEquals(form.copy(notes = "Original\n25 пакетиков"), draft.applyTo(form))
+        assertEquals(null, draft.copy(name = "Other").applyTo(form).catalogTeaId)
+        assertEquals("Улун", ScanUiState.Review("Улун").card(AddTeaForm()).name)
+    }
+
+    @Test
     fun `scanLabel surfaces the corrected text for review`() = runTest {
         // Review prefills the CORRECTED text, not the raw OCR (decision #125).
         coEvery { catalogRepository.ocr(any()) } returns

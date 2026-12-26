@@ -34,9 +34,9 @@ class TestLabels(unittest.IsolatedAsyncioTestCase):
         fields = dict(name="Жасмин", brand="Garden", bags="25", weight="50 г",
                       temperature="80–85 ℃", time="4–5 минут", dose="1 г на 100 мл")
         self.assertEqual(ornith._review(fields, raw, raw),
-                         "Garden Жасмин\n50 г · 25 пакетиков · 80–85 °C · 4–5 минут · 1 г на 100 мл\n" + raw)
+                         "Garden • Жасмин\n50 г · 25 пакетиков · 80–85 °C · 4–5 минут · 1 г на 100 мл\n" + raw)
         self.assertEqual(ornith._review({"name": "金芽工夫红茶", "brand": "凤牌", "weight": "100克"},
-                                        "tea", "(Net Wt) 100"), "凤牌 金芽工夫红茶\n100克\ntea")
+                                        "tea", "(Net Wt) 100"), "凤牌 • 金芽工夫红茶\n100克\ntea")
 
     def test_no_invented_units_or_advertising_counts(self):
         bad = dict(name="Жасмин", weight="100 кг", bags="40", temperature="100 °C",

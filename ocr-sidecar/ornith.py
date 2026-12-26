@@ -131,7 +131,9 @@ def _review(fields, corrected, raw):
         return corrected
     brand = _label(fields.get("brand"))
     if brand and brand.casefold() not in name.casefold():
-        name = f"{brand} {name}"
+        # A bullet separates the brand from the title in the editable review.
+        # Neither label can itself contain a bullet (see _label).
+        name = f"{brand} • {name}"
     facts = " · ".join(_facts(fields, raw))
     if not facts and corrected.casefold().startswith(name.casefold()):
         return corrected

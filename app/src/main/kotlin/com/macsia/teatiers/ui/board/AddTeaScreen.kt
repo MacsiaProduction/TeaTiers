@@ -87,7 +87,6 @@ import com.macsia.teatiers.viewmodel.AddTeaViewModel
 import com.macsia.teatiers.viewmodel.CatalogSearchUiState
 import com.macsia.teatiers.viewmodel.MAX_CATALOG_QUERY_LEN
 import com.macsia.teatiers.viewmodel.exceedsCatalogLimit
-import com.macsia.teatiers.viewmodel.isSearchableQuery
 import com.macsia.teatiers.viewmodel.CollectUiEvents
 import com.macsia.teatiers.viewmodel.ExtendedRateDimensions
 import com.macsia.teatiers.viewmodel.PurchaseDraft
@@ -719,58 +718,19 @@ fun AddTeaScreen(
     }
 
     (scanState as? ScanUiState.Review)?.let { review ->
-        var edited by rememberSaveable(review.text) { mutableStateOf(review.text) }
-        AlertDialog(
-            onDismissRequest = viewModel::cancelScan,
-            title = { Text(stringResource(R.string.ocr_review_title)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    if (!isEdit && review.suggestions.isNotEmpty()) {
-                        Text(stringResource(R.string.ocr_suggestions), style = MaterialTheme.typography.titleSmall)
-                        review.suggestions.forEach { name ->
-                            TextButton(onClick = { edited = name }) { Text(name) }
-                        }
-                    }
-                    Text(
-                        text = stringResource(R.string.ocr_review_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = edited,
-                        onValueChange = { edited = it.take(SourceTextMaxLength) },
-                        minLines = 2,
-                        maxLines = 5,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (exceedsCatalogLimit(edited)) {
-                        Text(
-                            text = stringResource(R.string.catalog_search_limit, MAX_CATALOG_QUERY_LEN),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    OutlinedButton(
-                        enabled = isSearchableQuery(edited.trim()),
-                        onClick = {
-                            if (viewModel.searchScannedName(edited)) {
-                                focusManager.clearFocus()
-                                snackbarScope.launch { formScroll.scrollTo(0) }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(R.string.ocr_search)) }
+        ScannedCardDialog(
+            review = review,
+            form = form,
+            onCancel = viewModel::cancelScan,
+            onSearch = { name ->
+                if (viewModel.searchScannedName(name)) {
+                    focusManager.clearFocus()
+                    snackbarScope.launch { formScroll.scrollTo(0) }
                 }
             },
-            confirmButton = {
-                TextButton(enabled = edited.isNotBlank(), onClick = { viewModel.applyScannedText(edited) }) {
-                    Text(stringResource(R.string.ocr_use))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::cancelScan) {
-                    Text(stringResource(R.string.action_cancel))
-                }
+            onUseText = viewModel::applyScannedText,
+            onConfirm = { card, save ->
+                if (viewModel.applyScannedCard(card) && save) onSave()
             },
         )
     }

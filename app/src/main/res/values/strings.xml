@@ -320,6 +320,20 @@
     <!-- UX2-P2-14: shown when a scanned/pasted addition pushes the field past its character cap. -->
     <string name="source_text_truncated">Текст обрезан — превышен лимит символов.</string>
     <!-- OCR scan-the-label flow (slice 3). Opt-in per scan; the photo is sent for recognition and never stored. -->
+    <string name="scan_card_title">Карточка чая</string>
+    <string name="scan_name_hint">Введите название по тексту с упаковки\n%1$s</string>
+    <string name="scan_black_hint">В китайской классификации привычный чёрный чай называют красным.</string>
+    <string name="scan_brand">Марка или продавец</string>
+    <string name="scan_weight">Масса упаковки</string>
+    <string name="scan_bags">Количество пакетиков</string>
+    <string name="scan_temperature">Температура воды</string>
+    <string name="scan_time">Время заваривания</string>
+    <string name="scan_dose">Чай на объём воды</string>
+    <string name="scan_notes_hint">Укажите единицы измерения. Масса, количество и заваривание сохранятся в заметках.</string>
+    <string name="scan_show_text">Сверить с распознанным текстом</string>
+    <string name="scan_hide_text">Скрыть текст</string>
+    <string name="scan_more">Дополнить</string>
+    <string name="scan_save">Сохранить чай</string>
     <string name="ocr_scan_label">Сканировать упаковку</string>
     <string name="ocr_scan_source_title">Сканировать упаковку</string>
     <string name="ocr_scan_source_camera">Сделать фото</string>
@@ -328,7 +342,6 @@
     <string name="ocr_recognizing_slow_hint">Это может занять до минуты…</string>
     <string name="ocr_review_title">Проверьте распознанный текст</string>
     <string name="ocr_photo_privacy">Для распознавания фото отправляется на сервер. Сервер не сохраняет снимок.</string>
-    <string name="ocr_review_hint">Для поиска оставьте только название чая. Для описания можно использовать весь текст.</string>
     <string name="ocr_search">Найти в каталоге</string>
     <string name="catalog_search_limit">Для поиска сократите название до %1$d символов.</string>
     <string name="ocr_use">В описание</string>
@@ -372,7 +385,6 @@
     <string name="catalog_detail_read_full">Читать полностью</string>
     <string name="catalog_detail_read_less">Свернуть</string>
     <string name="catalog_cached_detail">Сохранённая карточка · без сети. Сведения могли измениться.</string>
-    <string name="ocr_suggestions">Возможно, это</string>
     <string name="restore_onboarding">У меня есть резервная копия</string>
     <string name="catalog_detail_offline">Нет соединения. Не удалось загрузить чай.</string>
     <string name="catalog_detail_error">Не удалось загрузить чай. Попробуйте позже.</string>

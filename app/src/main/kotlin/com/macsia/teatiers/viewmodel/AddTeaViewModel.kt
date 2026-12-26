@@ -401,6 +401,18 @@ class AddTeaViewModel @Inject constructor(
         _scan.value = ScanUiState.Idle
     }
 
+    fun applyScannedCard(card: ScannedCard): Boolean {
+        if (_scan.value !is ScanUiState.Review || _editingTeaId.value != null ||
+            _isSaving.value || _formLoading.value || card.name.isBlank()
+        ) return false
+        // Reusing a catalog-linked sample would discard the reviewed package data.
+        if (_form.value.catalogTeaId != null) forceNew = true
+        _form.update(card::applyTo)
+        _catalogQuery.value = ""
+        cancelScan()
+        return true
+    }
+
     fun setFlavor(dimension: FlavorDimension, intensity: Int) {
         _form.update { it.copy(flavors = it.flavors + (dimension to intensity)) }
     }
