@@ -138,6 +138,9 @@ async def handle(reader, writer):
         writer.write((f"HTTP/1.1 {code} {status}\r\nConnection: close\r\n"
                       f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n").encode() + body)
         await writer.drain()
+    except (BrokenPipeError, ConnectionResetError):
+        # A cold start may outlive the caller's shorter RapidOCR fallback budget.
+        print("label client disconnected", flush=True)
     finally:
         writer.close()
 
