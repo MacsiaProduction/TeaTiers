@@ -65,7 +65,7 @@ object DiagnosticsWire {
      */
     fun post(report: ClientDiagnosticReportDto): Boolean {
         val token = BuildConfig.DIAGNOSTICS_TOKEN
-        if (token.isBlank()) return false
+        if (BuildConfig.CATALOG_BASE_URL.isBlank() || token.isBlank()) return false
         return try {
             val body = json.encodeToString(report).toRequestBody(jsonMedia)
             val request = Request.Builder()

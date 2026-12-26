@@ -32,22 +32,23 @@ concurrency:
 
 jobs:
   release-apk:
-    name: build signed APK + publish release
+    name: build signed APK (publish on tag only)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # need all tags + history to compare versionCode against the previous release
 
-      - name: Require a v* tag
-        # On a tag push GITHUB_REF_NAME is the tag (v0.1.0); on a manual workflow_dispatch from a
-        # branch it's the branch name — which would cut a junk non-version release. Fail fast so a
-        # release is only ever a vX.Y.Z tag (the in-app updater assumes that version semantics).
+      - name: Select version for a tag or draft
         run: |
-          case "$GITHUB_REF_NAME" in
-            v[0-9]*) echo "Release ref: $GITHUB_REF_NAME" ;;
-            *) echo "::error::Release must be cut from a v* tag, got '$GITHUB_REF_NAME'. Push a tag: git tag v0.1.0 && git push origin v0.1.0"; exit 1 ;;
-          esac
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            version=$(sed -n 's/^ *versionName = "\([^"]*\)"/v\1/p' app/build.gradle.kts)
+          else
+            version="$GITHUB_REF_NAME"
+          fi
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Verify version bump (REL-P1-1)
         # Block the two release-breaking version mistakes before we build/sign/publish anything:
@@ -59,9 +60,9 @@ jobs:
           set -euo pipefail
           vn=$(grep -oE 'versionName *= *"[^"]+"' build.gradle.kts | head -1 | grep -oE '"[^"]+"' | tr -d '"')
           vc=$(grep -oE 'versionCode *= *[0-9]+' build.gradle.kts | head -1 | grep -oE '[0-9]+')
-          want="${GITHUB_REF_NAME#v}"
-          [ "$vn" = "$want" ] || { echo "::error::tag $GITHUB_REF_NAME != versionName $vn — bump app/build.gradle.kts"; exit 1; }
-          prev=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -vx "$GITHUB_REF_NAME" | head -1 || true)
+          want="${RELEASE_VERSION#v}"
+          [ "$vn" = "$want" ] || { echo "::error::tag $RELEASE_VERSION != versionName $vn — bump app/build.gradle.kts"; exit 1; }
+          prev=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -vx "$RELEASE_VERSION" | head -1 || true)
           if [ -n "$prev" ]; then
             oldvc=$(git show "$prev:app/build.gradle.kts" | grep -oE 'versionCode *= *[0-9]+' | head -1 | grep -oE '[0-9]+')
             [ "$vc" -gt "$oldvc" ] || { echo "::error::versionCode $vc must be > previous release $prev ($oldvc) — bump app/build.gradle.kts"; exit 1; }
@@ -114,7 +115,7 @@ jobs:
           set -euo pipefail
           apk=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
           if [ -z "$apk" ]; then echo "::error::no release APK produced"; exit 1; fi
-          out="teatiers-${GITHUB_REF_NAME}.apk"
+          out="teatiers-${RELEASE_VERSION}.apk"
           cp "$apk" "$out"
           sha256sum "$out" | tee "$out.sha256"
           apksha=$(cut -d' ' -f1 "$out.sha256")
@@ -133,8 +134,8 @@ jobs:
           vc=$(grep -oE 'versionCode *= *[0-9]+' app/build.gradle.kts | head -1 | grep -oE '[0-9]+')
           jq -n \
             --argjson vc "$vc" \
-            --arg vn "${GITHUB_REF_NAME#v}" \
-            --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${out}" \
+            --arg vn "${RELEASE_VERSION#v}" \
+            --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_VERSION}/${out}" \
             --arg sha "$apksha" \
             --arg cert "$certsha" \
             '{latestVersionCode:$vc, latestVersionName:$vn, minSupportedVersionCode:0,
@@ -142,14 +143,27 @@ jobs:
               releaseNotesRu:"", releaseNotesEn:"", mandatory:false, minOsSdk:26}' > latest.json
           cat latest.json
 
+      - name: Keep manual builds private until reviewed
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-apk
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            teatiers-v*.apk
+            teatiers-v*.apk.sha256
+            latest.json
+
       - name: Publish GitHub Release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" \
-            "teatiers-${GITHUB_REF_NAME}.apk" \
-            "teatiers-${GITHUB_REF_NAME}.apk.sha256" \
+          gh release create "$RELEASE_VERSION" \
+            "teatiers-${RELEASE_VERSION}.apk" \
+            "teatiers-${RELEASE_VERSION}.apk.sha256" \
             latest.json \
-            --title "$GITHUB_REF_NAME" \
+            --title "$RELEASE_VERSION" \
             --generate-notes

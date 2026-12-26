@@ -47,6 +47,23 @@ class TeaDatabaseMigrationTest {
     )
 
     @Test
+    fun externalCollectionReaderMatchesCurrentSchema() {
+        // Coordinate schema changes with the optional read-only collection exporter.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(context, TeaDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            val sqlite = db.openHelper.writableDatabase
+            assertEquals(9, sqlite.version)
+            sqlite.query("SELECT identity_hash FROM room_master_table WHERE id=42").use { row ->
+                check(row.moveToFirst())
+                assertEquals("73be4f5887899400241a5fc9f25cd2e2", row.getString(0))
+            }
+            assertEquals(2, com.macsia.teatiers.data.backup.BACKUP_FORMAT_VERSION)
+        } finally { db.close() }
+    }
+
+    @Test
     fun v7_schema_createsAndValidates() {
         // Proves the committed 7.json is valid and the DB opens + validates at v7 — the baseline every
         // future Migration(7, N) test extends.

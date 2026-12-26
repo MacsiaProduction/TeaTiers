@@ -57,6 +57,7 @@ private val teas = mapOf(
     "黄茶" to "Жёлтый чай", "乌龙茶" to "Улун", "乌龙" to "Улун", "奶香乌龙" to "Молочный улун",
 )
 
+@kotlinx.serialization.Serializable
 data class TeaNames(val ru: String = "", val pinyin: String = "")
 
 internal fun chineseNames(zh: String, catalog: CatalogTea? = null): TeaNames {

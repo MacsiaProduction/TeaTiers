@@ -25,6 +25,18 @@ class MyTeasModelsTest {
         assertEquals(listOf(sample), filterMyTeas(listOf(sample), "МЁД И ОРЕХИ", null, MyTeasSortOption.NAME))
     }
 
+    @Test
+    fun multilingualSampleSearch() {
+        val sample = tea("1", "Дянь Хун").copy(type = TeaType.BLACK, nameZh = "滇紅茶", pinyin = "Diān Hóng",
+            origin = "Юньнань", vendor = "鳳牌", harvestYear = 2024, grade = "特级", batch = "B-47")
+        for (q in listOf("滇红", "滇紅", "dianhong", "Dian hong", "凤牌 2024", "юньнань красный", "B-47 特级")) {
+            assertEquals(listOf(sample), filterMyTeas(listOf(sample), q, null), q)
+        }
+        for (q in listOf("凤牌 2023", "滇绿茶", "B-48")) {
+            assertEquals(emptyList<Tea>(), filterMyTeas(listOf(sample), q, null), q)
+        }
+    }
+
     private fun board(id: String, tray: List<Tea>) = Board(
         id = id,
         name = id,

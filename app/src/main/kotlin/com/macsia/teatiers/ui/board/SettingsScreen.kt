@@ -263,7 +263,7 @@ fun SettingsScreen(
                 }
             }
 
-            SettingsSection(title = stringResource(R.string.settings_updates_section)) {
+            if (BuildConfig.CATALOG_BASE_URL.isNotEmpty()) SettingsSection(title = stringResource(R.string.settings_updates_section)) {
                 ActionRow(
                     title = stringResource(R.string.settings_check_updates),
                     hint = stringResource(R.string.settings_check_updates_hint),
@@ -306,7 +306,7 @@ fun SettingsScreen(
                 }
             }
 
-            SettingsSection(title = stringResource(R.string.settings_diagnostics_section)) {
+            if (BuildConfig.CATALOG_BASE_URL.isNotEmpty()) SettingsSection(title = stringResource(R.string.settings_diagnostics_section)) {
                 val diagnosticsEnabled by diagnosticsViewModel.enabled.collectAsStateWithLifecycle()
                 SwitchRow(
                     title = stringResource(R.string.settings_diagnostics_toggle),
@@ -688,6 +688,12 @@ private fun CopySettings(
             }
         }
         if (state.connected) {
+            if (state.restored && !state.automatic) {
+                Text(stringResource(R.string.backup_resume_hint), color = MaterialTheme.colorScheme.primary)
+                TextButton(onClick = { toggle(true) }, enabled = !state.conflict && !state.denied) {
+                    Text(stringResource(R.string.backup_resume))
+                }
+            }
             SwitchRow(stringResource(R.string.backup_schedule), stringResource(R.string.backup_schedule_hint),
                 state.automatic, toggle)
             Button(onClick = { save(null) }, enabled = !state.conflict && !state.denied,

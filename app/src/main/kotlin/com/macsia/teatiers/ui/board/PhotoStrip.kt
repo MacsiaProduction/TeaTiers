@@ -106,7 +106,7 @@ fun PhotoStripField(
     // the gallery picker above. Mirrors the OCR scan flow's camera launcher (AddTeaScreen.kt), but
     // the captured file is kept (not discarded): onPick copies it into the tea's own photo storage.
     val context = LocalContext.current
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUri by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Uri?>(null) }
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
     ) { success -> if (success) pendingCameraUri?.let(onPick) }

@@ -1,9 +1,21 @@
 package com.macsia.teatiers.viewmodel
 
 import com.macsia.teatiers.domain.model.TeaType
-import kotlin.reflect.KProperty1
+import com.macsia.teatiers.R
+import kotlinx.serialization.Serializable
+
+enum class ScanField(val label: Int) {
+    NAME(R.string.field_names_section), TYPE(R.string.field_type), VENDOR(R.string.scan_brand),
+    ORIGIN(R.string.scan_production), WEIGHT(R.string.scan_weight), BAGS(R.string.scan_bags),
+    TEMPERATURE(R.string.scan_temperature), TIME(R.string.scan_time), DOSE(R.string.scan_dose),
+}
+
+@Serializable
+data class Reading(val value: String, val photo: Int)
+
 
 /** A local preview. Only explicitly reviewed fields go into the personal collection. */
+@Serializable
 data class ScannedCard(
     val name: String,
     val vendor: String,
@@ -19,10 +31,43 @@ data class ScannedCard(
     val origin: String = "",
     val generated: TeaNames = TeaNames(),
     val checkWeight: Boolean = false,
-    val differences: String = "",
-    val conflictingType: TeaType? = null,
+    val sources: Map<ScanField, Int> = emptyMap(),
+    val conflicts: Map<ScanField, List<Reading>> = emptyMap(),
+    val keepPhotos: Boolean = false,
 ) {
-    val ready get() = name.isNotBlank() && (!checkWeight || weight.isBlank()) && differences.isEmpty() && conflictingType == null
+    val ready get() = name.isNotBlank() && (!checkWeight || weight.isBlank()) && conflicts.isEmpty()
+
+    fun value(field: ScanField): String = when (field) {
+        ScanField.NAME -> name
+        ScanField.TYPE -> type.name
+        ScanField.VENDOR -> vendor
+        ScanField.ORIGIN -> origin
+        ScanField.WEIGHT -> weight
+        ScanField.BAGS -> bags
+        ScanField.TEMPERATURE -> temperature
+        ScanField.TIME -> time
+        ScanField.DOSE -> dose
+    }
+
+    fun choose(field: ScanField, reading: Reading): ScannedCard {
+        val text = reading.value
+        val changed = when (field) {
+            ScanField.NAME -> {
+                val zh = text.any { it in '\u3400'..'\u9fff' }
+                if (zh) copy(chinese = true).editTitle(text)
+                else copy(chinese = false, name = text)
+            }
+            ScanField.TYPE -> copy(type = TeaType.valueOf(text))
+            ScanField.VENDOR -> copy(vendor = text)
+            ScanField.ORIGIN -> copy(origin = text)
+            ScanField.WEIGHT -> copy(weight = text, checkWeight = false)
+            ScanField.BAGS -> copy(bags = text)
+            ScanField.TEMPERATURE -> copy(temperature = text)
+            ScanField.TIME -> copy(time = text)
+            ScanField.DOSE -> copy(dose = text)
+        }
+        return changed.copy(conflicts = conflicts - field, sources = sources + (field to reading.photo))
+    }
 
     fun editTitle(value: String): ScannedCard {
         if (!chinese) return copy(name = value.take(NameMaxLength))
@@ -116,6 +161,16 @@ internal fun ScanUiState.Review.printedName(): String {
     return printedChinese(heading, raw)
 }
 
+// On a split headline the category can be legible above a mixed-script repeat.
+// Require both copies. A lookalike token alone is not evidence of the tea type.
+private val repeatedOolong = Regex(
+    """\bчай\s+улун\s+([а-яё]{4,24})\s+[уy][лjn][уy][нh]\b""", RegexOption.IGNORE_CASE,
+)
+
+private fun splitTitle(raw: String) = repeatedOolong.findAll(raw)
+    .map { it.groupValues[1].lowercase().replaceFirstChar(Char::uppercase) + " улун" }
+    .distinct().singleOrNull()
+
 // The sidecar prepends a human-readable heading and optional quantities to the
 // corrected transcript. Plain OCR and older servers can return just the transcript.
 fun ScanUiState.Review.card(form: AddTeaForm): ScannedCard {
@@ -129,11 +184,17 @@ fun ScanUiState.Review.card(form: AddTeaForm): ScannedCard {
     }
     val zh = printedName()
     val names = if (zh.isBlank()) null else form.withChineseName(form.nameZh.ifBlank { zh }, exact)
-    val title = names?.nameZh ?: existing ?: detected ?: suggestions.firstOrNull().orEmpty()
+    val title = names?.nameZh ?: existing ?: detected ?: splitTitle(raw) ?: suggestions.firstOrNull().orEmpty()
     val brewing = printedBrewing(raw)
     val verified = printedWeight(raw)
     val weak = possibleGrams(raw).takeIf { verified.isBlank() }.orEmpty()
     val card = ScannedCard(
+        sources = buildMap {
+            if (existing != null && (names == null || form.nameZh.isNotBlank())) put(ScanField.NAME, 0)
+            if (existing != null || form.type != TeaType.GREEN) put(ScanField.TYPE, 0)
+            if (form.origin.isNotBlank()) put(ScanField.ORIGIN, 0)
+            if (form.vendor.isNotBlank()) put(ScanField.VENDOR, 0)
+        },
         name = title.take(NameMaxLength),
         chinese = names != null,
         nameRu = names?.nameRu.orEmpty(),
@@ -172,48 +233,42 @@ private fun sameWeight(a: String, b: String): Boolean {
 
 internal fun ScanUiState.Review.withEdits(edited: ScannedCard, transcript: String, form: AddTeaForm): ScanUiState.Review {
     val before = card(form)
-    val fields = listOf(
-        ScannedCard::name, ScannedCard::vendor, ScannedCard::origin, ScannedCard::weight,
-        ScannedCard::bags, ScannedCard::temperature, ScannedCard::time, ScannedCard::dose,
-    )
-    val removed = fields.filter { it.get(before).isNotBlank() && it.get(edited).isBlank() }
-    return copy(draft = edited, text = transcript, cleared = cleared + removed)
+    val changed = ScanField.entries.filter { before.value(it) != edited.value(it) }
+    val clearedNow = changed.filter { edited.value(it).isBlank() }
+    // A user correction has no source photo. Preserve the source of an explicit choice.
+    val manual = changed.filter { it !in before.conflicts || it in edited.conflicts }
+    val updated = edited.copy(sources = edited.sources + manual.associateWith { 0 })
+    return copy(draft = updated, text = transcript, cleared = (cleared - changed.toSet()) + clearedNow)
 }
 
-// Keep the first side's identity and edits. Later sides can supply missing facts.
 fun ScanUiState.Review.append(page: ScanUiState.Review, form: AddTeaForm): ScanUiState.Review {
-    val first = card(form)
+    var merged = card(form)
     val next = page.card(AddTeaForm())
-    val differences = mutableListOf(first.differences)
-    fun merge(field: KProperty1<ScannedCard, String>): String {
-        val a = field.get(first)
-        val b = field.get(next)
-        if (a.isBlank()) return if (field in cleared) "" else b
-        val same = if (field == ScannedCard::weight) sameWeight(a, b) else a.equals(b, true)
-        if (b.isNotBlank() && !same) differences += "$a / $b"
-        return a
+    val number = if (page.photo == 1 && photo == 1) count + 1 else page.photo
+    for (field in ScanField.entries) {
+        val a = merged.value(field)
+        val b = next.value(field)
+        if (b.isBlank() || field in cleared || field == ScanField.TYPE && next.type == TeaType.OTHER) continue
+        val source = merged.sources[field] ?: photo
+        val candidate = Reading(b, number)
+        if (a.isBlank() || field == ScanField.TYPE && merged.type == TeaType.OTHER && source != 0) {
+            merged = merged.choose(field, candidate)
+            if (field == ScanField.WEIGHT) merged = merged.copy(checkWeight = next.checkWeight)
+            continue
+        }
+        fun same(value: String) = when (field) {
+            ScanField.WEIGHT -> sameWeight(value, b)
+            ScanField.NAME -> chineseKey(value).equals(chineseKey(b), true)
+            else -> value.equals(b, true)
+        }
+        val choices = merged.conflicts[field] ?: listOf(Reading(a, source))
+        if (!same(a) && choices.none { same(it.value) }) {
+            merged = merged.copy(conflicts = merged.conflicts + (field to choices + candidate))
+        }
     }
-    val base = if (first.name.isBlank() && ScannedCard::name !in cleared && next.name.isNotBlank()) next else first
-    if (first.name.isNotBlank() && next.name.isNotBlank() && page.text.contains('\n') &&
-        !chineseKey(first.name).equals(chineseKey(next.name), true)
-    ) differences += "${first.name} / ${next.name}"
-    val combined = base.copy(
-        vendor = merge(ScannedCard::vendor),
-        origin = merge(ScannedCard::origin),
-        weight = merge(ScannedCard::weight),
-        checkWeight = if (first.weight.isBlank()) next.checkWeight else first.checkWeight,
-        bags = merge(ScannedCard::bags),
-        temperature = merge(ScannedCard::temperature),
-        time = merge(ScannedCard::time),
-        dose = merge(ScannedCard::dose),
-        conflictingType = first.conflictingType ?: next.type.takeIf {
-            it != TeaType.OTHER && base.type != TeaType.OTHER && it != base.type
-        },
-        differences = differences.filter(String::isNotBlank).distinct().joinToString(" · "),
-    )
     return copy(
         text = (text + "\n\n" + page.text).take(SourceTextMaxLength),
         count = count + 1,
-        draft = combined,
+        draft = merged,
     )
 }

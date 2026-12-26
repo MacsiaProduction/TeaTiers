@@ -119,11 +119,7 @@ fun AddTeaScreen(
     forceNew: Boolean = false,
     viewModel: AddTeaViewModel = hiltViewModel(),
 ) {
-    // Stable per-entry token (rememberSaveable). A re-fired bind() with the SAME token — a rotation, so
-    // the ViewModel itself survived — preserves the in-progress form. After true process death the token
-    // value is restored but the ViewModel is fresh (its lastEntryToken is null), so an in-progress ADD is
-    // reset (edit mode reloads from teaId). Draft survival across process death is still open — UX-P1-3;
-    // see AddTeaViewModel.bind's own note (this comment previously over-claimed "survives process-death").
+    // A stable token keeps the active form during rotation. A fresh process reads the local draft.
     val entryToken = rememberSaveable { java.util.UUID.randomUUID().toString() }
     LaunchedEffect(boardId, teaId, catalogTeaId, forceNew, entryToken) {
         viewModel.bind(boardId = boardId, teaId = teaId, catalogTeaId = catalogTeaId, forceNew = forceNew, entryToken = entryToken)
@@ -143,7 +139,13 @@ fun AddTeaScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
     // Guard the back paths (system back + nav arrow): warn before dropping an in-progress form.
-    val attemptBack = { if (viewModel.isDirty()) confirmDiscard = true else onBack() }
+    val attemptBack = {
+        when {
+            formLoading -> onBack()
+            viewModel.isDirty() -> confirmDiscard = true
+            else -> viewModel.discard(onBack)
+        }
+    }
     BackHandler(enabled = true) { attemptBack() }
     // UX3-P2-5: rememberSaveable (like sampleExpanded two lines down) so rotating the device mid-rating
     // doesn't silently collapse the extended-flavor section and hide sliders the user was working on.
@@ -185,9 +187,10 @@ fun AddTeaScreen(
     // Opt-in packaging scan (slice 3). Gallery uses the permission-free PickVisualMedia; camera uses
     // TakePicture into a FileProvider URI (also permission-free — the camera app owns the capture).
     val context = LocalContext.current
+    val batch by viewModel.batch.collectAsStateWithLifecycle()
     val scanState by viewModel.scan.collectAsStateWithLifecycle()
     var showScanChooser by remember { mutableStateOf(false) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     val galleryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MaxScanPhotos),
     ) { uris -> viewModel.scanLabels(uris) }
@@ -302,7 +305,7 @@ fun AddTeaScreen(
             }
             // Catalog search (M3): add mode only. Editing an existing tea is local-only, so the
             // catalog box would just be noise there. Picking a result prefills the fields below.
-            if (!isEdit) {
+            if (!isEdit && com.macsia.teatiers.BuildConfig.CATALOG_BASE_URL.isNotEmpty()) {
                 val recognizing = scanState is ScanUiState.Recognizing
                 // UX3-P2-21: recognition can take 10-60s; surface a reassurance after a few seconds so
                 // it doesn't read as frozen. Reset whenever the Recognizing state flips.
@@ -327,6 +330,15 @@ fun AddTeaScreen(
                     } else {
                         Text(stringResource(R.string.ocr_scan_label))
                     }
+                }
+                batch.active?.let { Text(stringResource(R.string.scan_progress, it + 1, batch.photos.size)) }
+                if (scanState == ScanUiState.Idle && batch.failed.isNotEmpty()) {
+                    batch.failed.sorted().forEach { index ->
+                        TextButton(onClick = { viewModel.retryScan(index) }) {
+                            Text(stringResource(R.string.scan_retry, index + 1))
+                        }
+                    }
+                    TextButton(onClick = viewModel::cancelScan) { Text(stringResource(R.string.action_cancel)) }
                 }
                 if (recognizing && scanSlowHint) {
                     Text(
@@ -609,7 +621,7 @@ fun AddTeaScreen(
             // Optional grounding blurb (#25), add mode only: a pasted vendor/packaging description
             // sent once with background enrichment to sharpen the flavor profile. Hard-capped to the
             // server limit; the hint states it is sent for enrichment and not stored in the catalog.
-            if (!isEdit) {
+            if (!isEdit && com.macsia.teatiers.BuildConfig.CATALOG_BASE_URL.isNotEmpty()) {
                 OutlinedTextField(
                     value = form.sourceText,
                     onValueChange = { v ->
@@ -664,7 +676,7 @@ fun AddTeaScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmDiscard = false
-                    onBack()
+                    viewModel.discard(onBack)
                 }) { Text(stringResource(R.string.discard_changes_confirm)) }
             },
             dismissButton = {
@@ -722,6 +734,9 @@ fun AddTeaScreen(
     (scanState as? ScanUiState.Review)?.takeUnless { showScanChooser }?.let { review ->
         ScannedCardDialog(
             review = review,
+            batch = batch,
+            onEdit = viewModel::keepScanDraft,
+            onRetry = viewModel::retryScan,
             form = form,
             onCancel = viewModel::cancelScan,
             onAddPhoto = { card, text ->

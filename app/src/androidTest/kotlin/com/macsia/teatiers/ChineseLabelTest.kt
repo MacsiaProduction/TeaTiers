@@ -23,6 +23,11 @@ import com.macsia.teatiers.di.NetworkModule
 import com.macsia.teatiers.ui.board.ScannedCardDialog
 import com.macsia.teatiers.ui.theme.TeaTiersTheme
 import com.macsia.teatiers.viewmodel.AddTeaForm
+import com.macsia.teatiers.viewmodel.AddDraftStore
+import com.macsia.teatiers.viewmodel.PendingTea
+import com.macsia.teatiers.viewmodel.ScanBatch
+import com.macsia.teatiers.viewmodel.ScanField
+import com.macsia.teatiers.viewmodel.filterMyTeas
 import com.macsia.teatiers.viewmodel.ScanUiState
 import com.macsia.teatiers.viewmodel.append
 import com.macsia.teatiers.viewmodel.card
@@ -66,6 +71,9 @@ class ChineseLabelTest {
                     check(edit.nameZh == "滇紅茶" && edit.pinyin == "diān hóng chá")
                     check(edit.origin == "Юньнань · 雲南省" && edit.notes == "150克")
                     check(edit.nameZh in saved.secondaryName && edit.pinyin in saved.secondaryName)
+                    for (q in listOf("滇红", "滇紅", "dianhong", "diān hóng", "Юньнань красный")) {
+                        check(filterMyTeas(listOf(saved), q, null).single().id == saved.id)
+                    }
                     report("saved_reopened=ok manual=ok traditional=ok")
                 } finally { reader.close() }
             }
@@ -87,6 +95,9 @@ class ChineseLabelTest {
                     TeaTiersTheme {
                         ScannedCardDialog(
                             review = current.value,
+                            batch = ScanBatch(),
+                            onRetry = {},
+                            onEdit = { card, text -> current.value = current.value.copy(draft = card, text = text) },
                             onAddPhoto = { card, text ->
                                 current.value = current.value.copy(draft = card, text = text)
                                     .append(ScanUiState.Review("滇红茶\n150克\n產地：雲南省"), form)
@@ -133,6 +144,76 @@ class ChineseLabelTest {
             instrumentation.runOnMainSync { activity.finish() }
             instrumentation.waitForIdleSync()
         }
+    }
+
+    @Test
+    fun recoverUnfinishedReview() {
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "draft-test").toFile()
+        val local = object : android.content.ContextWrapper(context) {
+            override fun getNoBackupFilesDir(): File = root
+        }
+        try {
+            runBlocking {
+                val form = AddTeaForm(notes = "Заметка", batch = "B-47")
+                val first = ScanUiState.Review("滇紅茶\n100克\n茶")
+                val merged = first.append(ScanUiState.Review("滇红茶\n150克\n茶"), form)
+                val review = merged.copy(draft = merged.card(form).copy(nameRu = "Моё название"))
+                val sources = List(3) { File(root, "image$it").apply { writeText("bytes$it") } }
+                val batch = ScanBatch(sources.map(Uri::fromFile), setOf(2))
+                AddDraftStore(local).save("a", PendingTea(form, emptyList(), batch, review, true))
+                sources.forEach { it.delete() }
+                val restarted = AddDraftStore(local)
+                check(restarted.load("b") == null)
+                val draft = checkNotNull(restarted.load("a"))
+                val card = checkNotNull(draft.review?.draft)
+                check(card.nameRu == "Моё название" && draft.form == form && draft.forceNew)
+                check(draft.batch.failed == setOf(2))
+                check(File(checkNotNull(draft.batch.photos.last().path)).readText() == "bytes2")
+                val selected = card.choose(ScanField.WEIGHT, card.conflicts.getValue(ScanField.WEIGHT).last())
+                check(selected.ready && selected.weight == "150克")
+                val blank = PendingTea(AddTeaForm(), emptyList(), ScanBatch(), null, false)
+                restarted.save("a", blank)
+                check(restarted.load("a") == null)
+                restarted.save("a", blank.copy(form = form))
+                val dir = root.resolve("tea-drafts").listFiles().orEmpty().single()
+                check(dir.setLastModified(1) && restarted.load("a") == null && !dir.exists())
+                report("draft_reopen=ok retry=ok cleanup=ok")
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun privatePackagingPhotos() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("packagingDrill") == "true")
+        val scratch = Room.inMemoryDatabaseBuilder(context, TeaDatabase::class.java).build()
+        try {
+            val json = NetworkModule.provideJson()
+            val api = NetworkModule.provideCatalogApi(NetworkModule.provideRetrofit(NetworkModule.provideOkHttpClient(), json))
+            val repo = DefaultCatalogRepository(api, scratch.catalogDao(), json)
+            val reader = AndroidImageReader(context)
+            val dir = File(context.cacheDir, "tea-label-test")
+            val files = dir.listFiles().orEmpty().filter { it.extension in setOf("jpg", "webp") }.sorted()
+            check(files.isNotEmpty())
+            runBlocking {
+                val pages = files.mapIndexed { i, file ->
+                    val bytes = checkNotNull(reader.read(Uri.fromFile(file)))
+                    val start = SystemClock.elapsedRealtime()
+                    val result = repo.ocr(bytes)
+                    check(result is OcrResult.Recognized) { result.javaClass.simpleName }
+                    val page = ScanUiState.Review(result.corrected, raw = result.text)
+                    val card = page.card(AddTeaForm())
+                    report("photo=$i ms=${SystemClock.elapsedRealtime()-start} title=${card.name.take(36)} " +
+                        "weight=${card.weight} uncertain=${card.checkWeight} brand=${card.vendor.take(18)} " +
+                        "origin=${card.origin.take(35)} type=${card.type} pinyin=${card.pinyin.take(38)}")
+                    page
+                }
+                if (pages.size > 1) {
+                    val pair = pages.first().append(pages[1], AddTeaForm()).card(AddTeaForm())
+                    check(pair.conflicts.isEmpty() || !pair.ready)
+                    report("pair_conflicts=${pair.conflicts.keys}")
+                }
+            }
+        } finally { scratch.close() }
     }
 
     @Test

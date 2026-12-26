@@ -41,6 +41,7 @@ class ScheduledBackupsTest {
 
     private fun coordinator(count: Int): ScheduledBackups {
         val manager = mockk<BackupManager>()
+        coEvery { manager.importFrom(any()) } returns BackupResult.Imported(count)
         coEvery { manager.withSnapshot<Unit>(any()) } coAnswers {
             val file = dir.resolve("test.zip").apply { outputStream().use { BackupArchive.write(it, "{}", emptyList()) } }
             firstArg<suspend (File, Int) -> Unit>()(file, count)
@@ -50,7 +51,27 @@ class ScheduledBackupsTest {
         every { keys.open("sealed") } returns key
         every { remote.activate(code) } returns key
         val context = mockk<Context>()
+        every { context.cacheDir } returns dir
         return ScheduledBackups(context, prefs, manager, keys, remote, scheduler)
+    }
+
+    @Test
+    fun restorePausesAutomationUntilExplicitResume() = runTest {
+        val backups = coordinator(1)
+        backups.activate(code)
+        backups.setAutomatic(true)
+        val version = SnapshotInfo("older", 123L, 10, 1, 0, 0, 1)
+        io.mockk.mockkStatic(android.net.Uri::class)
+        try {
+            every { android.net.Uri.fromFile(any()) } returns mockk()
+            assertTrue(backups.restore(version) is BackupResult.Imported)
+            val state = backups.settings.first()
+            assertTrue(state.restored)
+            assertFalse(state.automatic)
+            assertEquals(123L, state.remoteTime)
+            backups.setAutomatic(true)
+            assertFalse(backups.settings.first().restored)
+        } finally { io.mockk.unmockkStatic(android.net.Uri::class) }
     }
 
     @Test

@@ -325,10 +325,7 @@
     <string name="scan_add_photo">+ Ещё фото этой упаковки (%1$d из %2$d)</string>
     <string name="scan_limit">До четырёх фото на чай. Выберите меньше снимков.</string>
     <string name="scan_failed">Не удалось обработать фото (%1$d). Проверьте карточку или попробуйте ещё раз.</string>
-    <string name="scan_type_conflict">На другом фото распознан другой тип чая (%1$s). Проверьте тип перед сохранением.</string>
-    <string name="scan_differences">На фото разные данные (%1$s). Проверьте первые значения и при необходимости исправьте их.</string>
     <string name="scan_check_weight">Единица массы неясна. Проверьте значение %1$s или очистите поле.</string>
-    <string name="scan_checked">Подтверждаю значения в карточке</string>
     <string name="scan_card_title">Карточка чая</string>
     <string name="scan_name_hint">Введите название по тексту с упаковки\n%1$s</string>
     <string name="scan_black_hint">В китайской классификации привычный чёрный чай называют красным.</string>
@@ -350,7 +347,7 @@
     <string name="ocr_cancel_scan">Отменить распознавание</string>
     <string name="ocr_recognizing_slow_hint">Это может занять до минуты…</string>
     <string name="ocr_review_title">Проверьте распознанный текст</string>
-    <string name="ocr_photo_privacy">Для распознавания фото отправляется на сервер. Сервер не сохраняет снимок.</string>
+    <string name="ocr_photo_privacy">Для распознавания фото отправляется на сервер. Сервер не сохраняет снимок. На устройстве черновик с фото хранится до 7 дней после последнего изменения.</string>
     <string name="ocr_search">Найти в каталоге</string>
     <string name="catalog_search_limit">Для поиска сократите название до %1$d символов.</string>
     <string name="ocr_use">В описание</string>
@@ -510,4 +507,16 @@
     <string name="browse_pick_board_title">Добавить «%1$s» в подборку</string>
     <string name="browse_pick_board_empty">Сначала создайте подборку на главном экране.</string>
     <string name="browse_pick_board_create_hint">«Создать подборку» откроет главный экран — этот чай нужно будет добавить заново.</string>
+    <string name="backup_resume_hint">Коллекция восстановлена. Автокопирование приостановлено. Если на сервере есть более новая копия, приложение попросит выбрать версию.</string>
+    <string name="backup_resume">Возобновить автокопирование</string>
+    <string name="scan_photo">Фото %1$d</string>
+    <string name="scan_progress">Распознаю фото %1$d из %2$d</string>
+    <string name="scan_retry">Повторить для фото %1$d</string>
+    <string name="scan_keep">Сохранить фото упаковки в карточке</string>
+    <string name="scan_manual">Ваше значение</string>
+    <string name="scan_use_manual">Оставить мою правку</string>
+    <string name="scan_choice">%1$s · %2$s</string>
+    <string name="scan_confirm_weight">Подтвердить массу</string>
+    <string name="draft_loaded">Черновик восстановлен</string>
+    <string name="draft_error">Не удалось прочитать или сохранить черновик. Проверьте доступ к фото и свободное место.</string>
 </resources>

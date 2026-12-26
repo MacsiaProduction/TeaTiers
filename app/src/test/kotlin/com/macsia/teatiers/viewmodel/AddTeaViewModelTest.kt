@@ -1264,6 +1264,54 @@ class AddTeaViewModelTest {
     }
 
     @Test
+    fun retryOnlyFailedPhotoAndKeepManualCorrection() = runTest {
+        val uris = List(2) { mockk<Uri>() }
+        coEvery { catalogRepository.ocr(any()) } returnsMany listOf(
+            OcrResult.Recognized("滇紅茶", "滇紅茶"), OcrResult.UnreadableImage,
+            OcrResult.Recognized("净含量：150克", "滇红茶\n150克\n茶"),
+        )
+        val vm = AddTeaViewModel(repository, catalogRepository, enrichmentManager, imageReader)
+        vm.scanLabels(uris)
+        advanceUntilIdle()
+        assertEquals(setOf(1), vm.batch.value.failed)
+        val card = (vm.scan.value as ScanUiState.Review).card(vm.form.value)
+        vm.keepScanDraft(card.copy(nameRu = "Мой чай", keepPhotos = true), "Описание")
+        vm.retryScan(1)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { imageReader.read(uris[0]) }
+        coVerify(exactly = 2) { imageReader.read(uris[1]) }
+        val saved = (vm.scan.value as ScanUiState.Review).card(vm.form.value)
+        assertEquals("Мой чай", saved.nameRu)
+        assertEquals("150克", saved.weight)
+        assertTrue(vm.applyScannedCard(saved))
+        assertEquals(uris, vm.draftPhotos.value.map { it.uri })
+    }
+
+    @Test
+    fun recoverOnlyCorroboratedMixedScriptHeading() {
+        val category = "КИТАЙСКИЙ ЧАЙ УЛУН"
+        val noisy = "МОЛОЧНЫЙ YnYH ОТБОРНЫЙ ЛИСТОВОЙ 100r"
+        val card = ScanUiState.Review("$category $noisy").card(AddTeaForm())
+        assertEquals("Молочный улун", card.name)
+        assertTrue(card.checkWeight)
+        assertFalse(card.ready)
+        assertEquals("", ScanUiState.Review(noisy).card(AddTeaForm()).name)
+        assertEquals("", ScanUiState.Review("ЧАЙ ПУЭР $noisy").card(AddTeaForm()).name)
+        assertEquals("Мой чай", ScanUiState.Review("$category $noisy").card(AddTeaForm(nameRu = "Мой чай")).name)
+    }
+
+    @Test
+    fun singleLineTitlesRequireAnIndependentDecision() {
+        val form = AddTeaForm()
+        val preview = ScanUiState.Review("Красный чай").append(ScanUiState.Review("Белый чай"), form).card(form)
+        assertFalse(preview.ready)
+        val chooseName = preview.choose(ScanField.NAME, preview.conflicts.getValue(ScanField.NAME).last())
+        assertFalse(chooseName.ready)
+        assertEquals("Белый чай", chooseName.name)
+        assertTrue(chooseName.choose(ScanField.TYPE, Reading("WHITE", 2)).ready)
+    }
+
+    @Test
     fun mergePartialScanAndConfirmConflictingWeight() = runTest {
         coEvery { catalogRepository.ocr(any()) } returnsMany listOf(
             OcrResult.Recognized("鐵觀音 净含量：50克", "鐵觀音\n50克\n茶"),
@@ -1283,9 +1331,9 @@ class AddTeaViewModelTest {
         assertEquals("Фуцзянь · 福建省", card.origin)
         assertEquals("50克", card.weight)
         assertEquals("5秒", card.time)
-        assertEquals("50克 / 60 г", card.differences)
+        assertEquals(listOf(Reading("50克", 1), Reading("60 г", 3)), card.conflicts[ScanField.WEIGHT])
         assertFalse(vm.applyScannedCard(card))
-        assertTrue(vm.applyScannedCard(card.copy(differences = "")))
+        assertTrue(vm.applyScannedCard(card.choose(ScanField.WEIGHT, Reading("50克", 1))))
         assertEquals("50克 · 5秒", vm.form.value.notes)
     }
 
@@ -1362,9 +1410,9 @@ class AddTeaViewModelTest {
         assertEquals("85–95 °C", card.temperature)
         assertEquals("5 сек", card.time)
         assertEquals(TeaType.OOLONG, card.type)
-        assertEquals(TeaType.BLACK, card.conflictingType)
+        assertEquals("BLACK", card.conflicts.getValue(ScanField.TYPE).last().value)
         assertFalse(card.ready)
-        assertTrue(card.copy(conflictingType = null).ready)
+        assertTrue(card.choose(ScanField.TYPE, Reading("OOLONG", 1)).ready)
         for (invalid in listOf("存放温度85°C 540天", "用95~85°C泡5秒", "用85°C泡10", "用85°C泡0秒")) {
             assertEquals("", ScanUiState.Review(invalid).card(form).time)
         }

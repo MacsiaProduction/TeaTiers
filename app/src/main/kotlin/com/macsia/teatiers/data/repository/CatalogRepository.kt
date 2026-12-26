@@ -140,6 +140,8 @@ sealed interface OcrResult {
     data object Error : OcrResult
 }
 
+internal class OfflineBuild : IOException("Offline build")
+
 interface CatalogRepository {
     /** Network-first search; on failure falls back to the offline cache (plan §4b/§6 step 1).
      *  [type], when set, narrows to one category (UX-F-1) — ignored by the offline cache fallback. */
@@ -311,6 +313,8 @@ class DefaultCatalogRepository @Inject constructor(
                     "UNRESOLVED" -> ResolveResult.Unresolved
                     else -> ResolveResult.Error
                 }
+            } catch (_: OfflineBuild) {
+                ResolveResult.Unresolved
             } catch (_: IOException) {
                 ResolveResult.Offline
             } catch (e: HttpException) {

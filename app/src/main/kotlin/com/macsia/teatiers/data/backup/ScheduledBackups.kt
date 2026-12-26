@@ -31,6 +31,7 @@ data class BackupSettings(
     val conflict: Boolean = false,
     val denied: Boolean = false,
     val checkedAt: Long? = null,
+    val restored: Boolean = false,
 )
 
 private val credential = stringPreferencesKey("backup_device")
@@ -41,6 +42,7 @@ private val revision = stringPreferencesKey("backup_revision")
 private val localContent = stringPreferencesKey("backup_content")
 private val conflict = booleanPreferencesKey("backup_conflict")
 private val denied = booleanPreferencesKey("backup_denied")
+private val restored = booleanPreferencesKey("backup_restored")
 private val checkedAt = longPreferencesKey("backup_server_checked")
 
 // Ignore ZIP timestamps and the volatile export time. Hash the bytes of each photograph, too.
@@ -74,6 +76,7 @@ class ScheduledBackups @Inject constructor(
             conflict = p[conflict] == true,
             denied = p[denied] == true,
             checkedAt = p[checkedAt],
+            restored = p[restored] == true,
         )
     }
 
@@ -97,6 +100,7 @@ class ScheduledBackups @Inject constructor(
         remote.revoke(keys.open(encrypted))
         store.edit {
             it.remove(credential)
+            it.remove(restored)
             it.remove(remoteAt)
             it.remove(remoteFailed)
             it.remove(localContent)
@@ -112,6 +116,7 @@ class ScheduledBackups @Inject constructor(
     suspend fun setAutomatic(enabled: Boolean) = exclusive {
         store.edit {
             check(!enabled || it[credential] != null)
+            if (enabled) it.remove(restored)
             it[auto] = enabled
         }
         if (enabled) jobs.schedule() else jobs.cancel()
@@ -182,6 +187,8 @@ class ScheduledBackups @Inject constructor(
         if (result is BackupResult.Imported) {
             store.edit {
                 it[revision] = version.id
+                it[remoteAt] = version.savedAt
+                it[restored] = true
                 it.remove(localContent)
                 it.remove(checkedAt)
                 it[conflict] = false

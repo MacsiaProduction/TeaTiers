@@ -61,7 +61,8 @@ sealed interface ScanUiState {
         val draft: ScannedCard? = null,
         val count: Int = 1,
         val failed: Int = 0,
-        val cleared: Set<kotlin.reflect.KProperty1<ScannedCard, String>> = emptySet(),
+        val cleared: Set<ScanField> = emptySet(),
+        val photo: Int = 1,
     ) : ScanUiState
 }
 
@@ -80,6 +81,7 @@ fun AddPhotoResult.failureMessageRes(): Int = when (this) {
 }
 
 /** Editable draft for one purchase location row in the add/edit form. */
+@kotlinx.serialization.Serializable
 data class PurchaseDraft(
     val kind: PurchaseKind = PurchaseKind.TEXT,
     val label: String = "",
@@ -114,6 +116,7 @@ const val SourceTextMaxLength = 4_000
 const val NameMaxLength = 200
 
 /** Mutable state of the add/edit form. [isValid] gates the Save action. */
+@kotlinx.serialization.Serializable
 data class AddTeaForm(
     val nameRu: String = "",
     val nameEn: String = "",

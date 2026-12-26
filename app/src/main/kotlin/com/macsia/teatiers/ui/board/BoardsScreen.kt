@@ -103,7 +103,7 @@ fun BoardsScreen(
                         icon = Icons.Filled.Search,
                         onClick = onOpenMyTeas,
                     )
-                    TooltipIconButton(
+                    if (com.macsia.teatiers.BuildConfig.CATALOG_BASE_URL.isNotEmpty()) TooltipIconButton(
                         label = stringResource(R.string.a11y_browse_catalog_open),
                         icon = Icons.AutoMirrored.Filled.List,
                         onClick = onOpenBrowseCatalog,

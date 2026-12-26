@@ -89,16 +89,44 @@ fun filterMyTeas(
         .toList()
 }
 
-private fun Tea.matchesQuery(needle: String): Boolean =
-    fuzzyContains(nameRu, needle) ||
-        fuzzyContains(nameEn, needle) ||
-        fuzzyContains(pinyin, needle) ||
-        fuzzyContains(nameZh, needle) ||
-        fuzzyContains(origin, needle) ||
-        fuzzyContains(vendor, needle) ||
-        fuzzyContains(product, needle) ||
-        notes?.contains(needle, ignoreCase = true) == true ||
-        harvestYear?.toString()?.contains(needle) == true
+private val ToneMarks = Regex("""\p{M}+""")
+private val PinyinSeparators = Regex("""[\s'’\-]+""")
+
+private fun String.pinyinKey(): String = java.text.Normalizer
+    .normalize(lowercase(), java.text.Normalizer.Form.NFD)
+    .replace(ToneMarks, "").replace(PinyinSeparators, "")
+
+private fun Tea.matchesQuery(needle: String): Boolean {
+    val fields = listOfNotNull(nameRu, nameEn, nameZh, pinyin, vendor, origin, product, batch, grade)
+    val category = when (type) {
+        TeaType.GREEN -> "зелёный зеленый green 绿茶"
+        TeaType.BLACK -> "красный black 红茶"
+        TeaType.DARK -> "чёрный черный dark 黑茶"
+        TeaType.PUER -> "пуэр puer 普洱"
+        TeaType.WHITE -> "белый white 白茶"
+        TeaType.YELLOW -> "жёлтый желтый yellow 黄茶"
+        TeaType.OOLONG -> "улун oolong 乌龙茶"
+        TeaType.HERBAL -> "травяной herbal"
+        TeaType.BLENDED -> "купаж blended"
+        TeaType.OTHER -> "другое other"
+    }
+    val latin = pinyin.orEmpty().pinyinKey()
+    val compact = needle.pinyinKey()
+    if (compact.isNotEmpty() && compact in latin) return true
+    val chinese = (fields + category).map(::chineseKey)
+    return needle.split(Whitespace).all { word ->
+        val folded = word.pinyinKey()
+        val key = chineseKey(word)
+        (folded.isNotEmpty() && folded in latin) ||
+            category.contains(word) || notes?.contains(word, ignoreCase = true) == true ||
+            harvestYear?.toString()?.contains(word) == true ||
+            if (word.any { it in '\u3400'..'\u9fff' }) chinese.any { key in it }
+            else fields.any { field ->
+                if (word.any(Char::isDigit)) field.contains(word, ignoreCase = true)
+                else fuzzyContains(field, word)
+            }
+    }
+}
 
 private val Whitespace = Regex("\\s+")
 
@@ -115,5 +143,7 @@ private fun fuzzyContains(field: String?, needle: String): Boolean {
     if (haystack.contains(needle)) return true
     if (needle.length < 3) return false
     val maxDistance = if (needle.length <= 5) 1 else 2
-    return haystack.split(Whitespace).any { word -> levenshtein(needle, word) <= maxDistance }
+    return haystack.split(Whitespace).any { word ->
+        kotlin.math.abs(needle.length - word.length) <= maxDistance && levenshtein(needle, word) <= maxDistance
+    }
 }

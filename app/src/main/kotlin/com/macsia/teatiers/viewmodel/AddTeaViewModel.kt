@@ -53,6 +53,7 @@ class AddTeaViewModel @Inject constructor(
     private val catalogRepository: CatalogRepository,
     private val enrichmentManager: TeaEnrichmentManager,
     private val imageReader: ImageReader,
+    private val drafts: AddDraftStore? = null,
 ) : ViewModel() {
 
     private val eventHost = UiEventHost()
@@ -87,7 +88,7 @@ class AddTeaViewModel @Inject constructor(
      * persist immediately, so only the draft photos (add mode) count toward dirtiness here.
      */
     private var pristineForm = AddTeaForm()
-    fun isDirty(): Boolean = _form.value != pristineForm || _draftPhotos.value.isNotEmpty()
+    fun isDirty(): Boolean = _form.value != pristineForm || _draftPhotos.value.isNotEmpty() || _batch.value.photos.isNotEmpty()
 
     /** "Scan packaging" flow (slice 3): Idle → Recognizing → Review(text) → description or catalog search. */
     private val _scan = MutableStateFlow<ScanUiState>(ScanUiState.Idle)
@@ -97,6 +98,9 @@ class AddTeaViewModel @Inject constructor(
      *  clear it — otherwise a scan started for one tea leaks into a re-bound session (UX3-P1-5). */
     private var scanJob: Job? = null
     private var pendingReview: ScanUiState.Review? = null
+    private var pendingBatch = ScanBatch()
+    private val _batch = MutableStateFlow(ScanBatch())
+    val batch = _batch.asStateFlow()
 
     /**
      * Catalog search box (add mode only). Typing here queries the shared catalog; picking a result
@@ -224,6 +228,64 @@ class AddTeaViewModel @Inject constructor(
     /** The entry whose form is currently bound; guards against a recreation-triggered reset (N5). */
     private var lastEntryToken: String? = null
 
+    private var draftJob: Job? = null
+    private var draftKey: String? = null
+
+    private fun resumeDraft(key: String, store: AddDraftStore, catalogTeaId: Long?) {
+        draftKey = key
+        val token = lastEntryToken
+        _formLoading.value = true
+        draftJob = viewModelScope.launch {
+            val restored = runCatching { store.load(key) }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                eventHost.emit(ShowSnackbar(R.string.draft_error))
+            }.getOrNull()
+            if (restored != null) {
+                _form.value = restored.form
+                _draftPhotos.value = restored.photos
+                _batch.value = restored.batch
+                _scan.value = restored.review ?: ScanUiState.Idle
+                forceNew = restored.forceNew
+                eventHost.emit(ShowSnackbar(R.string.draft_loaded))
+            } else if (catalogTeaId != null) {
+                prefill(catalogTeaId, token)
+            }
+            _formLoading.value = false
+            var previous: PendingTea? = restored
+            combine(_form, _draftPhotos, _batch, _scan) { form, photos, batch, scan ->
+                if (scan == ScanUiState.Recognizing) {
+                    // Interrupted scans wait for explicit retry. Never resend an image on startup.
+                    PendingTea(form, photos, batch.copy(active = null, checkpoint = null),
+                        batch.checkpoint, forceNew)
+                } else PendingTea(form, photos, batch, scan as? ScanUiState.Review, forceNew)
+            }.collect { state ->
+                if (state != previous && (!state.empty || previous != null)) {
+                    runCatching { store.save(key, state) }.onFailure {
+                        if (it is kotlinx.coroutines.CancellationException) throw it
+                        eventHost.emit(ShowSnackbar(R.string.draft_error))
+                        return@collect
+                    }
+                }
+                previous = state
+            }
+        }
+    }
+
+    private suspend fun clearDraft() {
+        val key = draftKey ?: return
+        draftJob?.cancel()
+        draftKey = null
+        runCatching { drafts?.save(key, PendingTea(AddTeaForm(), emptyList(), ScanBatch(), null, false)) }
+            .onFailure { eventHost.emit(ShowSnackbar(R.string.draft_error)) }
+    }
+
+    fun discard(onDone: () -> Unit) {
+        viewModelScope.launch {
+            clearDraft()
+            onDone()
+        }
+    }
+
     fun bind(
         boardId: String? = null,
         teaId: String? = null,
@@ -236,8 +298,10 @@ class AddTeaViewModel @Inject constructor(
         // token (a rotation — the ViewModel itself survived) is a NO-OP and the typed name/notes/flavors
         // are kept. A genuinely new entry (or a changed binding) carries a fresh token and resets. After
         // a process death the token is restored but the ViewModel is fresh (lastEntryToken == null), so
-        // it re-binds — edit mode reloads from teaId; an in-progress ADD is reset (acceptable, rare).
+        // it re-binds and restores an unfinished add from private storage.
         if (entryToken == lastEntryToken) return
+        draftJob?.cancel()
+        draftKey = null
         lastEntryToken = entryToken
         this.forceNew = forceNew
         this.boardId.value = boardId
@@ -255,6 +319,10 @@ class AddTeaViewModel @Inject constructor(
         // A genuinely new entry (fresh token past the early-return above): abort any scan from the
         // previous binding so its Review dialog can't pop onto — and merge into — this session (UX3-P1-5).
         cancelScan()
+        if (drafts != null && boardId != null && teaId == null) {
+            resumeDraft("add/$boardId/$forceNew/$catalogTeaId", drafts, catalogTeaId)
+            return
+        }
         if (teaId != null) {
             // The entry this load belongs to. The VM is reused across Add/Edit entries, so guard on the
             // token (not just teaId): two binds to the SAME tea id must still supersede each other, else
@@ -280,32 +348,26 @@ class AddTeaViewModel @Inject constructor(
                 _formLoading.value = false
             }
         } else if (catalogTeaId != null) {
-            // Entered from catalog browse (#42 follow-up): prefill from the chosen catalog tea, exactly
-            // like picking a search result. The route can only carry the id, so re-fetch its detail. A
-            // failed fetch leaves the form empty + explains via a snackbar (the user can still type the
-            // tea). Guard against a stale re-bind racing this async fetch.
-            val boundToken = lastEntryToken
+            val token = lastEntryToken
             viewModelScope.launch {
                 try {
-                    when (val result = catalogRepository.detail(catalogTeaId)) {
-                        is CatalogDetailResult.Loaded ->
-                            if (lastEntryToken == boundToken && this@AddTeaViewModel.boardId.value == boardId && _editingTeaId.value == null) {
-                                pickCatalogTea(result.detail.toCatalogTea())
-                            }
-                        is CatalogDetailResult.Retracted ->
-                            eventHost.emit(ShowSnackbar(R.string.catalog_detail_withdrawn))
-                        CatalogDetailResult.Offline ->
-                            eventHost.emit(ShowSnackbar(R.string.catalog_search_offline))
-                        CatalogDetailResult.RateLimited ->
-                            eventHost.emit(ShowSnackbar(R.string.catalog_detail_rate_limited))
-                        CatalogDetailResult.Error ->
-                            eventHost.emit(ShowSnackbar(R.string.error_generic))
-                    }
+                    prefill(catalogTeaId, token)
                 } finally {
-                    // A newer bind() superseded this load — it owns _formLoading now, so leave it alone.
-                    if (lastEntryToken == boundToken) _formLoading.value = false
+                    if (lastEntryToken == token) _formLoading.value = false
                 }
             }
+        }
+    }
+
+    private suspend fun prefill(id: Long, token: String?) {
+        val result = catalogRepository.detail(id)
+        if (lastEntryToken != token) return
+        when (result) {
+            is CatalogDetailResult.Loaded -> pickCatalogTea(result.detail.toCatalogTea())
+            is CatalogDetailResult.Retracted -> eventHost.emit(ShowSnackbar(R.string.catalog_detail_withdrawn))
+            CatalogDetailResult.Offline -> eventHost.emit(ShowSnackbar(R.string.catalog_search_offline))
+            CatalogDetailResult.RateLimited -> eventHost.emit(ShowSnackbar(R.string.catalog_detail_rate_limited))
+            CatalogDetailResult.Error -> eventHost.emit(ShowSnackbar(R.string.error_generic))
         }
     }
 
@@ -321,12 +383,7 @@ class AddTeaViewModel @Inject constructor(
         _form.update(transform)
     }
 
-    /**
-     * Opt-in packaging scan (slice 3, decision #100): reads + downscales the picked/captured image,
-     * sends it to the OCR sidecar, and — on success — surfaces the recognized text for the user to
-     * review/edit ([ScanUiState.Review]) before choosing search or description. Failures clear the spinner
-     * and explain via a snackbar; the image is never persisted locally.
-     */
+    /** Selected photos remain local to the draft unless explicitly attached to the tea. */
     fun scanLabel(uri: Uri) = scanLabels(listOf(uri))
 
     fun keepScanDraft(card: ScannedCard, text: String) {
@@ -336,23 +393,39 @@ class AddTeaViewModel @Inject constructor(
 
     fun scanLabels(uris: List<Uri>) {
         if (_scan.value == ScanUiState.Recognizing || uris.isEmpty()) return
-        val previous = _scan.value as? ScanUiState.Review
-        val photos = uris.distinct()
-        if (photos.size + (previous?.count ?: 0) > MaxScanPhotos) {
+        val old = _batch.value
+        val photos = (old.photos + uris).distinct()
+        if (photos.size > MaxScanPhotos) {
             eventHost.emit(ShowSnackbar(R.string.scan_limit))
             return
         }
-        pendingReview = previous
+        val added = (old.photos.size until photos.size).toSet()
+        recognize(old.copy(photos = photos, failed = old.failed + added),
+            added.ifEmpty { old.failed.filterTo(mutableSetOf()) { photos[it] in uris } })
+    }
+
+    fun retryScan(index: Int) {
+        val batch = _batch.value
+        if (index in batch.failed) recognize(batch, setOf(index))
+    }
+
+    private fun recognize(input: ScanBatch, indices: Set<Int>) {
+        if (_scan.value == ScanUiState.Recognizing || indices.isEmpty()) return
+        pendingReview = _scan.value as? ScanUiState.Review
+        pendingBatch = _batch.value
+        _batch.value = input.copy(checkpoint = pendingReview)
         _scan.value = ScanUiState.Recognizing
         scanJob = viewModelScope.launch {
-            var review = previous
-            var failures = 0
+            var review = pendingReview
+            var failures = input.failed
             var message = R.string.ocr_error
-            for (uri in photos) {
-                val result = imageReader.read(uri)?.let { catalogRepository.ocr(it) } ?: OcrResult.Error
+            for (index in indices) {
+                _batch.value = input.copy(active = index, failed = failures, checkpoint = review)
+                val result = imageReader.read(input.photos[index])?.let { catalogRepository.ocr(it) } ?: OcrResult.Error
                 if (result is OcrResult.Recognized && result.corrected.isNotBlank()) {
-                    val page = reviewPage(result)
+                    val page = reviewPage(result).copy(photo = index + 1)
                     review = review?.append(page, _form.value) ?: page
+                    failures = failures - index
                     continue
                 }
                 message = when (result) {
@@ -364,15 +437,13 @@ class AddTeaViewModel @Inject constructor(
                     OcrResult.RateLimited -> R.string.ocr_rate_limited
                     OcrResult.Error -> R.string.ocr_error
                 }
-                failures++
-                if (result == OcrResult.RateLimited || result == OcrResult.Offline) {
-                    failures = photos.size - ((review?.count ?: 0) - (previous?.count ?: 0))
-                    break
-                }
+                if (result == OcrResult.RateLimited || result == OcrResult.Offline) break
             }
             pendingReview = null
+            pendingBatch = ScanBatch()
             if (review == null) eventHost.emit(ShowSnackbar(message))
-            _scan.value = review?.copy(failed = failures) ?: ScanUiState.Idle
+            _scan.value = review?.copy(failed = failures.size) ?: ScanUiState.Idle
+            _batch.value = input.copy(failed = failures, active = null, checkpoint = null)
         }
     }
 
@@ -389,7 +460,9 @@ class AddTeaViewModel @Inject constructor(
 
     fun stopRecognition() {
         val previous = pendingReview
+        val batch = pendingBatch
         cancelScan()
+        _batch.value = batch
         if (previous != null) _scan.value = previous
     }
 
@@ -416,7 +489,7 @@ class AddTeaViewModel @Inject constructor(
                 eventHost.emit(ShowSnackbar(R.string.source_text_truncated))
             }
         }
-        _scan.value = ScanUiState.Idle
+        cancelScan()
     }
 
     /**
@@ -428,6 +501,8 @@ class AddTeaViewModel @Inject constructor(
         scanJob?.cancel()
         scanJob = null
         pendingReview = null
+        pendingBatch = ScanBatch()
+        _batch.value = ScanBatch()
         _scan.value = ScanUiState.Idle
     }
 
@@ -437,6 +512,10 @@ class AddTeaViewModel @Inject constructor(
         ) return false
         // Reusing a catalog-linked sample would discard the reviewed package data.
         if (_form.value.catalogTeaId != null) forceNew = true
+        if (card.keepPhotos) {
+            val photos = _batch.value.photos
+            photos.filterNot { uri -> _draftPhotos.value.any { it.uri == uri } }.forEach(::onAddPhoto)
+        }
         _form.update(card::applyTo)
         _catalogQuery.value = ""
         cancelScan()
@@ -632,6 +711,7 @@ class AddTeaViewModel @Inject constructor(
                         if (firstFailureRes == null) firstFailureRes = result.failureMessageRes()
                     }
                 }
+                clearDraft()
                 _draftPhotos.value = emptyList()
                 // Optimistic background enrichment (#21): only for a genuinely new tea that is NOT already
                 // catalog-linked (a catalog pick carries its names + id, so a re-resolve is redundant).
@@ -726,3 +806,10 @@ data class DraftPhoto(val id: String, val uri: Uri) {
         source = PhotoSource.USER,
     )
 }
+
+data class ScanBatch(
+    val photos: List<Uri> = emptyList(),
+    val failed: Set<Int> = emptySet(),
+    val active: Int? = null,
+    val checkpoint: ScanUiState.Review? = null,
+)

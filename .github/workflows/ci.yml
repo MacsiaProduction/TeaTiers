@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, trunk]
+    branches: [main, trunk, feat/device-backups]
   pull_request:
 
 permissions:
@@ -55,7 +55,7 @@ jobs:
         # Robolectric (decision #130 / P1-4): the v6 baseline — and every future Migration(6, N) —
         # is proven lossless on the JVM, no emulator. Replaces the old on-device `app-instrumented`
         # job (dropped 2026-06-23: GitHub Actions emulator quota; see tea-sample-split-v7.md Q8).
-        run: ./gradlew --no-daemon check assembleDebug
+        run: ./gradlew --no-daemon check assembleDebug assembleDebugAndroidTest
       - name: GMS-free gate (decision #111)
         # TeaTiers ships GMS-free for the RU sideload. Fail if a Google Play Services / Firebase /
         # play-services artifact ever leaks into what the release APK actually bundles.
@@ -71,7 +71,7 @@ jobs:
         # without committing the new JSON, the migration baseline is stale — fail loudly so a schema
         # change can never ship without its committed schema + (future) migration test.
         run: |
-          if ! git diff --quiet -- schemas; then
+          if [ -n "$(git status --porcelain -- schemas)" ]; then
             echo "::error::Room schema export is out of date — rebuild the app and commit app/schemas/."
             git --no-pager diff -- schemas
             exit 1

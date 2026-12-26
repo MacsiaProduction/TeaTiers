@@ -31,12 +31,15 @@ android {
         versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Override the legacy endpoint with -PcatalogBaseUrl=https://<host>/api/v1/ per deployment.
-        // Keep private test addresses and certificates out of version control.
-        val catalogBaseUrl = (project.findProperty("catalogBaseUrl") as? String)
-            ?: "https://tea.macsia.fun/api/v1/"
+        // A stock APK is local-only. Networking requires an explicit deployment.
+        val catalogBaseUrl = providers.gradleProperty("catalogBaseUrl").orNull.orEmpty()
+        if (catalogBaseUrl.isNotEmpty()) {
+            val url = URI(catalogBaseUrl)
+            require(url.scheme == "https" && url.host != null && url.userInfo == null &&
+                url.query == null && url.fragment == null && url.path.endsWith("/"))
+        }
         buildConfigField("String", "CATALOG_BASE_URL", "\"$catalogBaseUrl\"")
-        // Never send personal archives to the legacy catalog host by default.
+        // Backups are opt-in independently of the catalog.
         val backupBaseUrl = providers.gradleProperty("backupBaseUrl").orNull.orEmpty()
         if (backupBaseUrl.isNotEmpty()) {
             val url = URI(backupBaseUrl)

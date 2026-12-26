@@ -72,8 +72,11 @@ object NetworkModule {
     @Singleton
     fun provideRetrofit(client: OkHttpClient, json: Json): Retrofit =
         Retrofit.Builder()
-            .baseUrl(BuildConfig.CATALOG_BASE_URL)
-            .client(client)
+            .baseUrl(BuildConfig.CATALOG_BASE_URL.ifBlank { "https://offline.invalid/" })
+            .client(if (BuildConfig.CATALOG_BASE_URL.isBlank()) {
+                // Retrofit needs an absolute URL even offline. Stop before DNS or a socket.
+                client.newBuilder().addInterceptor { throw com.macsia.teatiers.data.repository.OfflineBuild() }.build()
+            } else client)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
 

@@ -1,11 +1,13 @@
 package com.macsia.teatiers.ui.board
 
+import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -23,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -32,49 +34,39 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil3.compose.AsyncImage
 import com.macsia.teatiers.R
 import com.macsia.teatiers.domain.model.TeaType
 import com.macsia.teatiers.viewmodel.AddTeaForm
-import com.macsia.teatiers.viewmodel.NameMaxLength
 import com.macsia.teatiers.viewmodel.MaxScanPhotos
+import com.macsia.teatiers.viewmodel.NameMaxLength
+import com.macsia.teatiers.viewmodel.Reading
+import com.macsia.teatiers.viewmodel.ScanBatch
+import com.macsia.teatiers.viewmodel.ScanField
 import com.macsia.teatiers.viewmodel.ScanUiState
 import com.macsia.teatiers.viewmodel.ScannedCard
 import com.macsia.teatiers.viewmodel.SourceTextMaxLength
-import com.macsia.teatiers.viewmodel.TeaNames
 import com.macsia.teatiers.viewmodel.card
 import com.macsia.teatiers.viewmodel.isSearchableQuery
-
-private val cardSaver = listSaver<ScannedCard, String>(
-    save = {
-        listOf(
-            it.name, it.vendor, it.type.name, it.weight, it.bags, it.temperature, it.time, it.dose,
-            it.chinese.toString(), it.nameRu, it.pinyin, it.origin, it.generated.ru, it.generated.pinyin,
-            it.checkWeight.toString(), it.differences, it.conflictingType?.name.orEmpty(),
-        )
-    },
-    restore = {
-        ScannedCard(
-            it[0], it[1], TeaType.valueOf(it[2]), it[3], it[4], it[5], it[6], it[7],
-            it[8].toBoolean(), it[9], it[10], it[11], TeaNames(it[12], it[13]), it[14].toBoolean(), it[15],
-            it[16].takeIf(String::isNotBlank)?.let(TeaType::valueOf),
-        )
-    },
-)
 
 @Composable
 internal fun ScannedCardDialog(
     review: ScanUiState.Review,
     form: AddTeaForm,
+    batch: ScanBatch,
+    onRetry: (Int) -> Unit,
+    onEdit: (ScannedCard, String) -> Unit,
     onCancel: () -> Unit,
     onSearch: (String) -> Unit,
     onUseText: (String) -> Unit,
     onAddPhoto: ((ScannedCard, String) -> Unit)? = null,
     onConfirm: (ScannedCard, Boolean) -> Unit,
 ) {
-    var card by rememberSaveable(review.text, stateSaver = cardSaver) { mutableStateOf(review.card(form)) }
-    var showText by rememberSaveable(review.text) { mutableStateOf(false) }
-    var transcript by rememberSaveable(review.text) { mutableStateOf(review.text) }
-    val showOrigin = remember(review) { card.chinese || form.origin.isBlank() && card.origin.isNotBlank() }
+    val card = review.card(form)
+    fun change(value: ScannedCard) = onEdit(value, review.text)
+    var showText by rememberSaveable { mutableStateOf(false) }
+    val transcript = review.text
+    val showOrigin = card.chinese || card.origin.isNotBlank() || ScanField.ORIGIN in card.conflicts
     val valid = card.ready
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -91,25 +83,59 @@ internal fun ScannedCardDialog(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (onAddPhoto != null && review.count < MaxScanPhotos) {
+                    if (onAddPhoto != null && review.count + review.failed < MaxScanPhotos) {
                         TextButton(onClick = { onAddPhoto(card, transcript) }) {
-                            Text(stringResource(R.string.scan_add_photo, review.count, MaxScanPhotos))
+                            Text(stringResource(R.string.scan_add_photo, review.count + review.failed, MaxScanPhotos))
                         }
                     }
                     if (review.failed > 0) {
                         Text(stringResource(R.string.scan_failed, review.failed), color = MaterialTheme.colorScheme.error)
                     }
-                    card.conflictingType?.let { other ->
-                        Text(
-                            stringResource(R.string.scan_type_conflict, stringResource(other.labelRes)),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                    batch.failed.sorted().forEach { index ->
+                        TextButton(onClick = { onRetry(index) }) { Text(stringResource(R.string.scan_retry, index + 1)) }
                     }
-                    if (card.differences.isNotEmpty()) {
-                        Text(stringResource(R.string.scan_differences, card.differences), color = MaterialTheme.colorScheme.error)
+                    var preview by remember { mutableStateOf<Int?>(null) }
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        batch.photos.forEachIndexed { index, uri ->
+                            TextButton(onClick = { preview = if (preview == index) null else index }) {
+                                Column {
+                                    LabelPhoto(uri, Modifier.widthIn(max = 92.dp).height(72.dp))
+                                    Text(stringResource(R.string.scan_photo, index + 1))
+                                }
+                            }
+                        }
                     }
-                    if (card.checkWeight && card.weight.isNotBlank()) {
+                    preview?.let { batch.photos.getOrNull(it) }?.let {
+                        LabelPhoto(it, Modifier.fillMaxWidth().height(270.dp))
+                    }
+                    if (batch.photos.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = card.keepPhotos, onCheckedChange = { change(card.copy(keepPhotos = it)) })
+                            Text(stringResource(R.string.scan_keep))
+                        }
+                    }
+                    card.conflicts.forEach { (field, options) ->
+                        Text(stringResource(field.label), color = MaterialTheme.colorScheme.error)
+                        options.forEach { reading ->
+                            val source = if (reading.photo == 0) stringResource(R.string.scan_manual)
+                                else stringResource(R.string.scan_photo, reading.photo)
+                            val label = if (field == ScanField.TYPE) stringResource(TeaType.valueOf(reading.value).labelRes)
+                                else reading.value
+                            TextButton(onClick = { change(card.choose(field, reading)) }) {
+                                Text(stringResource(R.string.scan_choice, source, label))
+                            }
+                        }
+                        if (options.none { it.value == card.value(field) }) {
+                            TextButton(onClick = { change(card.choose(field, Reading(card.value(field), 0))) }) {
+                                Text(stringResource(R.string.scan_use_manual))
+                            }
+                        }
+                    }
+                    if (card.checkWeight && card.weight.isNotBlank() && ScanField.WEIGHT !in card.conflicts) {
                         Text(stringResource(R.string.scan_check_weight, card.weight), color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { change(card.copy(checkWeight = false)) }) {
+                            Text(stringResource(R.string.scan_confirm_weight))
+                        }
                     }
                     if (card.name.isBlank()) {
                         Text(
@@ -121,17 +147,17 @@ internal fun ScannedCardDialog(
                     }
                     OutlinedTextField(
                         value = card.name,
-                        onValueChange = { card = card.editTitle(it) },
+                        onValueChange = { change(card.editTitle(it)) },
                         label = { Text(stringResource(if (card.chinese) R.string.field_name_zh else R.string.field_names_section)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     if (card.chinese) {
-                        Field(R.string.field_name_ru, card.nameRu) { card = card.copy(nameRu = it) }
-                        Field(R.string.field_pinyin, card.pinyin) { card = card.copy(pinyin = it) }
+                        Field(R.string.field_name_ru, card.nameRu) { change(card.copy(nameRu = it)) }
+                        Field(R.string.field_pinyin, card.pinyin) { change(card.copy(pinyin = it)) }
                     }
                     if (showOrigin) {
-                        Field(R.string.scan_production, card.origin) { card = card.copy(origin = it) }
+                        Field(R.string.scan_production, card.origin) { change(card.copy(origin = it)) }
                         if (card.chinese && card.origin.isBlank()) {
                             Text(stringResource(R.string.scan_origin_unknown), style = MaterialTheme.typography.bodySmall)
                         }
@@ -144,8 +170,8 @@ internal fun ScannedCardDialog(
                             FilterChip(
                                 selected = (if (card.chinese) card.nameRu else card.name) == suggestion,
                                 onClick = {
-                                    card = if (card.chinese) card.copy(nameRu = suggestion.take(NameMaxLength))
-                                    else card.editTitle(suggestion)
+                                    change(if (card.chinese) card.copy(nameRu = suggestion.take(NameMaxLength))
+                                    else card.editTitle(suggestion))
                                 },
                                 label = { Text(suggestion) },
                                 modifier = Modifier.padding(start = 6.dp),
@@ -161,22 +187,22 @@ internal fun ScannedCardDialog(
                         types.forEach { type ->
                             FilterChip(
                                 selected = card.type == type,
-                                onClick = { card = card.copy(type = type) },
+                                onClick = { change(card.copy(type = type)) },
                                 label = { Text(stringResource(type.labelRes)) },
                             )
                         }
                     }
                     CardFields(
-                        { Field(R.string.scan_brand, card.vendor) { card = card.copy(vendor = it) } },
-                        { Field(R.string.scan_weight, card.weight) { card = card.copy(weight = it) } },
+                        { Field(R.string.scan_brand, card.vendor) { change(card.copy(vendor = it)) } },
+                        { Field(R.string.scan_weight, card.weight) { change(card.copy(weight = it)) } },
                     )
                     CardFields(
-                        { Field(R.string.scan_bags, card.bags) { card = card.copy(bags = it) } },
-                        { Field(R.string.scan_dose, card.dose) { card = card.copy(dose = it) } },
+                        { Field(R.string.scan_bags, card.bags) { change(card.copy(bags = it)) } },
+                        { Field(R.string.scan_dose, card.dose) { change(card.copy(dose = it)) } },
                     )
                     CardFields(
-                        { Field(R.string.scan_temperature, card.temperature) { card = card.copy(temperature = it) } },
-                        { Field(R.string.scan_time, card.time) { card = card.copy(time = it) } },
+                        { Field(R.string.scan_temperature, card.temperature) { change(card.copy(temperature = it)) } },
+                        { Field(R.string.scan_time, card.time) { change(card.copy(time = it)) } },
                     )
                     Text(
                         stringResource(R.string.scan_notes_hint),
@@ -189,7 +215,7 @@ internal fun ScannedCardDialog(
                     if (showText) {
                         OutlinedTextField(
                             value = transcript,
-                            onValueChange = { transcript = it.take(SourceTextMaxLength) },
+                            onValueChange = { onEdit(card, it.take(SourceTextMaxLength)) },
                             label = { Text(stringResource(R.string.ocr_review_title)) },
                             modifier = Modifier.fillMaxWidth(),
                             maxLines = 5,
@@ -197,11 +223,6 @@ internal fun ScannedCardDialog(
                         TextButton(onClick = { onUseText(transcript) }, enabled = transcript.isNotBlank()) {
                             Text(stringResource(R.string.ocr_use))
                         }
-                    }
-                }
-                if (card.conflictingType != null || card.differences.isNotEmpty() || card.checkWeight && card.weight.isNotBlank()) {
-                    TextButton(onClick = { card = card.copy(checkWeight = false, differences = "", conflictingType = null) }) {
-                        Text(stringResource(R.string.scan_checked))
                     }
                 }
                 Row(
@@ -244,4 +265,9 @@ private fun Field(label: Int, value: String, onChange: (String) -> Unit) {
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+@Composable
+private fun LabelPhoto(uri: Uri, modifier: Modifier) {
+    AsyncImage(model = uri, contentDescription = null, modifier = modifier)
 }

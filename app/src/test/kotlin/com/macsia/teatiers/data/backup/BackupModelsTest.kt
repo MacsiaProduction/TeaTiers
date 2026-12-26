@@ -17,6 +17,18 @@ import org.junit.jupiter.api.Test
 class BackupModelsTest {
 
     @Test
+    fun restoreVersionOneWithoutSampleMetadata() {
+        val legacy = """
+            {"formatVersion":1,"teas":[{"id":"tea","nameRu":"Дянь Хун","nameZh":"滇红","type":"BLACK","notes":"Мёд"}],
+             "photos":[{"id":"p","teaId":"tea","position":0,"source":"USER","bundledFileName":"p.jpg"}]}
+        """.trimIndent()
+        val rows = Json.decodeFromString<BackupBundle>(legacy).toSeedEntities(mapOf("p.jpg" to "/photo.jpg"))
+        assertEquals("Мёд", rows.teas.single().notes)
+        assertEquals("滇红", rows.teas.single().nameZh)
+        assertEquals("/photo.jpg", rows.photos.single().uri)
+    }
+
+    @Test
     fun `server fixture restores the complete v2 sample`() {
         val text = checkNotNull(javaClass.getResource("/backup-v2.json")).readText()
         val rows = Json.decodeFromString<BackupBundle>(text).toSeedEntities(mapOf("p.jpg" to "/photo.jpg"))
