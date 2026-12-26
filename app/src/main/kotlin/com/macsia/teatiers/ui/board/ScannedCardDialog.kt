@@ -39,12 +39,23 @@ import com.macsia.teatiers.viewmodel.NameMaxLength
 import com.macsia.teatiers.viewmodel.ScanUiState
 import com.macsia.teatiers.viewmodel.ScannedCard
 import com.macsia.teatiers.viewmodel.SourceTextMaxLength
+import com.macsia.teatiers.viewmodel.TeaNames
 import com.macsia.teatiers.viewmodel.card
 import com.macsia.teatiers.viewmodel.isSearchableQuery
 
 private val cardSaver = listSaver<ScannedCard, String>(
-    save = { listOf(it.name, it.vendor, it.type.name, it.weight, it.bags, it.temperature, it.time, it.dose) },
-    restore = { ScannedCard(it[0], it[1], TeaType.valueOf(it[2]), it[3], it[4], it[5], it[6], it[7]) },
+    save = {
+        listOf(
+            it.name, it.vendor, it.type.name, it.weight, it.bags, it.temperature, it.time, it.dose,
+            it.chinese.toString(), it.nameRu, it.pinyin, it.origin, it.generated.ru, it.generated.pinyin,
+        )
+    },
+    restore = {
+        ScannedCard(
+            it[0], it[1], TeaType.valueOf(it[2]), it[3], it[4], it[5], it[6], it[7],
+            it[8].toBoolean(), it[9], it[10], it[11], TeaNames(it[12], it[13]),
+        )
+    },
 )
 
 @Composable
@@ -59,6 +70,7 @@ internal fun ScannedCardDialog(
     var card by rememberSaveable(review.text, stateSaver = cardSaver) { mutableStateOf(review.card(form)) }
     var showText by rememberSaveable(review.text) { mutableStateOf(false) }
     var transcript by rememberSaveable(review.text) { mutableStateOf(review.text) }
+    val showOrigin = remember(review) { card.chinese || form.origin.isBlank() && card.origin.isNotBlank() }
     val valid = card.name.isNotBlank()
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -85,19 +97,32 @@ internal fun ScannedCardDialog(
                     }
                     OutlinedTextField(
                         value = card.name,
-                        onValueChange = { card = card.copy(name = it.take(NameMaxLength)) },
-                        label = { Text(stringResource(R.string.field_names_section)) },
+                        onValueChange = { card = card.editTitle(it) },
+                        label = { Text(stringResource(if (card.chinese) R.string.field_name_zh else R.string.field_names_section)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (card.chinese) {
+                        Field(R.string.field_name_ru, card.nameRu) { card = card.copy(nameRu = it) }
+                        Field(R.string.field_pinyin, card.pinyin) { card = card.copy(pinyin = it) }
+                    }
+                    if (showOrigin) {
+                        Field(R.string.scan_production, card.origin) { card = card.copy(origin = it) }
+                        if (card.chinese && card.origin.isBlank()) {
+                            Text(stringResource(R.string.scan_origin_unknown), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { onSearch(card.name.trim()) }, enabled = isSearchableQuery(card.name.trim())) {
                             Text(stringResource(R.string.ocr_search))
                         }
-                        review.suggestions.forEach { suggestion ->
+                        review.suggestions.filter { !card.chinese || it.any { c -> c in 'А'..'я' } }.forEach { suggestion ->
                             FilterChip(
-                                selected = card.name == suggestion,
-                                onClick = { card = card.copy(name = suggestion.take(NameMaxLength)) },
+                                selected = (if (card.chinese) card.nameRu else card.name) == suggestion,
+                                onClick = {
+                                    card = if (card.chinese) card.copy(nameRu = suggestion.take(NameMaxLength))
+                                    else card.editTitle(suggestion)
+                                },
                                 label = { Text(suggestion) },
                                 modifier = Modifier.padding(start = 6.dp),
                             )

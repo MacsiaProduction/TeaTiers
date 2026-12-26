@@ -85,6 +85,7 @@ class AddTeaViewModelTest {
             CatalogSearchResult.Loaded(emptyList(), fromCache = false)
         // Default: the image reader yields some bytes; scan tests override the repo's OCR outcome.
         coEvery { catalogRepository.suggestNames(any(), any()) } returns emptyList()
+        coEvery { catalogRepository.cachedChineseName(any()) } returns null
         coEvery { imageReader.read(any()) } returns byteArrayOf(1, 2, 3)
     }
 
@@ -1102,7 +1103,8 @@ class AddTeaViewModelTest {
         val preview = (vm.scan.value as ScanUiState.Review).card(vm.form.value)
         val result = preview.applyTo(vm.form.value)
         assertEquals("金芽红茶", result.nameZh)
-        assertEquals("", result.nameRu)
+        assertEquals("Красный чай «Золотые почки»", result.nameRu)
+        assertEquals("jīn yá hóng chá", result.pinyin)
         assertEquals("100克", result.notes)
         assertEquals(TeaType.BLACK, result.type)
         vm.cancelScan()

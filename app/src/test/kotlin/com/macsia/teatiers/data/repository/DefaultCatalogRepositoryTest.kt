@@ -443,6 +443,21 @@ class DefaultCatalogRepositoryTest {
         assertEquals(OcrResult.Offline, repo.ocr(byteArrayOf(1)))
     }
 
+    @Test
+    fun `Chinese lookup uses one verified exact alias only and never contacts the network`() = runTest {
+        val repo = DefaultCatalogRepository(api, dao, json)
+        val match = sampleTea().copy(names = sampleTea().names + CatalogName("zh-Hant", "龍井", true))
+        val other = match.copy(id = 2, names = listOf(CatalogName("zh-Hant", "西湖龍井", true)))
+        coEvery { dao.search("龍井", null, 500) } returns
+            listOf(other.toCacheEntity(1), match.copy(verificationStatus = "unverified").toCacheEntity(1))
+        assertEquals(null, repo.cachedChineseName("龍井"))
+        coEvery { dao.search("龍井", null, 500) } returns listOf(other.toCacheEntity(1), match.toCacheEntity(1))
+        assertEquals("Лунцзин", repo.cachedChineseName("龍井")?.nameRu)
+        coEvery { dao.search("龍井", null, 500) } returns listOf(match.toCacheEntity(1), match.copy(id = 3).toCacheEntity(1))
+        assertEquals(null, repo.cachedChineseName("龍井"))
+        assertEquals(0, server.requestCount)
+    }
+
     private fun sampleTea(): CatalogTea = CatalogTea(
         id = 1,
         type = TeaType.GREEN,

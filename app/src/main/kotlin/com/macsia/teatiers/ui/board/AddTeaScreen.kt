@@ -83,6 +83,7 @@ import com.macsia.teatiers.domain.model.CatalogTea
 import com.macsia.teatiers.domain.model.TeaType
 import com.macsia.teatiers.ui.components.SourceChooserDialog
 import com.macsia.teatiers.ui.components.TypeChip
+import com.macsia.teatiers.viewmodel.withChineseName
 import com.macsia.teatiers.viewmodel.AddTeaViewModel
 import com.macsia.teatiers.viewmodel.CatalogSearchUiState
 import com.macsia.teatiers.viewmodel.MAX_CATALOG_QUERY_LEN
@@ -389,7 +390,7 @@ fun AddTeaScreen(
                 )
                 OutlinedTextField(
                     value = form.nameZh,
-                    onValueChange = { v -> viewModel.update { it.copy(nameZh = v.take(NameMaxLength)) } },
+                    onValueChange = { v -> viewModel.update { it.withChineseName(v) } },
                     label = { Text(stringResource(R.string.field_name_zh)) },
                     singleLine = true,
                     keyboardOptions = nextFieldKeyboard,

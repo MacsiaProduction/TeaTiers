@@ -59,6 +59,22 @@ class TeaEnrichmentManagerTest {
     )
 
     @Test
+    fun `catalog cultivar cannot establish Chinese sample origin or replace reviewed names`() = runTest(UnconfinedTestDispatcher()) {
+        coEvery { catalog.resolve(any(), any(), any()) } returns ResolveResult.Matched(detail(7).copy(region = "Сиху"))
+        val (manager, dao) = managerWith(
+            teaRow("t1", name = "Мой чай").copy(nameZh = "龍井", pinyin = "lóng jǐng"),
+        )
+        manager.enrich("t1", "Мой чай")
+        advanceUntilIdle()
+        val row = dao.loadTeaRow("t1")!!
+        assertEquals(null, row.origin)
+        assertEquals("龍井", row.nameZh)
+        assertEquals("lóng jǐng", row.pinyin)
+        assertEquals("Мой чай", row.nameRu)
+        assertEquals(7L, row.catalogTeaId)
+    }
+
+    @Test
     fun `Matched patches the row from the catalog and marks DONE`() = runTest(UnconfinedTestDispatcher()) {
         coEvery { catalog.resolve(any(), any(), any()) } returns ResolveResult.Matched(detail(id = 7))
         val (manager, dao) = managerWith(teaRow("t1", name = "лунцзин"))

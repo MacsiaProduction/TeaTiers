@@ -2,6 +2,7 @@ package com.macsia.teatiers.viewmodel
 
 import com.macsia.teatiers.R
 import com.macsia.teatiers.data.repository.AddPhotoResult
+import com.macsia.teatiers.domain.model.CatalogTea
 import com.macsia.teatiers.domain.model.FlavorDimension
 import com.macsia.teatiers.domain.model.FlavorScore
 import com.macsia.teatiers.domain.model.PurchaseLocation
@@ -50,7 +51,12 @@ fun visibleExtendedDimensions(
 sealed interface ScanUiState {
     data object Idle : ScanUiState
     data object Recognizing : ScanUiState
-    data class Review(val text: String, val suggestions: List<String> = emptyList()) : ScanUiState
+    data class Review(
+        val text: String,
+        val suggestions: List<String> = emptyList(),
+        val raw: String = text,
+        val exact: CatalogTea? = null,
+    ) : ScanUiState
 }
 
 /**
@@ -126,6 +132,7 @@ data class AddTeaForm(
     // Transient add-mode input only: sent once with /resolve, never written to Room (raw vendor text
     // is not stored locally or republished), so it is intentionally absent from toTea()/toForm().
     val sourceText: String = "",
+    val generated: TeaNames = TeaNames(),
 ) {
     // P1-2 (#132): a sample is valid with ≥1 non-blank name in ANY locale — ru is no longer required.
     val isValid: Boolean get() = listOf(nameRu, nameEn, pinyin, nameZh).any { it.isNotBlank() }

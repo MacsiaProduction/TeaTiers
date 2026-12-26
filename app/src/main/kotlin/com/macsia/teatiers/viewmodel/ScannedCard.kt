@@ -12,7 +12,18 @@ data class ScannedCard(
     val temperature: String = "",
     val time: String = "",
     val dose: String = "",
+    val chinese: Boolean = false,
+    val nameRu: String = "",
+    val pinyin: String = "",
+    val origin: String = "",
+    val generated: TeaNames = TeaNames(),
 ) {
+    fun editTitle(value: String): ScannedCard {
+        if (!chinese) return copy(name = value.take(NameMaxLength))
+        val fields = AddTeaForm(nameRu = nameRu, pinyin = pinyin, generated = generated).withChineseName(value)
+        return copy(name = fields.nameZh, nameRu = fields.nameRu, pinyin = fields.pinyin, generated = fields.generated)
+    }
+
     fun applyTo(form: AddTeaForm): AddTeaForm {
         val label = name.trim().take(NameMaxLength)
         val facts = listOf(weight, bags, temperature, time, dose)
@@ -26,11 +37,16 @@ data class ScannedCard(
             type = type,
             vendor = vendor.trim(),
             notes = notes,
+            origin = origin.trim(),
             catalogTeaId = form.catalogTeaId?.takeIf {
                 label == listOf(form.nameRu, form.nameEn, form.pinyin, form.nameZh).firstOrNull(String::isNotBlank)?.trim()
             },
         )
         return when {
+            chinese -> updated.copy(
+                nameZh = label, nameRu = nameRu.trim(), pinyin = pinyin.trim(), generated = generated,
+                catalogTeaId = form.catalogTeaId?.takeIf { label == form.nameZh && nameRu == form.nameRu },
+            )
             form.nameRu.isNotBlank() -> updated.copy(nameRu = label)
             form.nameEn.isNotBlank() -> updated.copy(nameEn = label)
             form.pinyin.isNotBlank() -> updated.copy(pinyin = label)
@@ -63,6 +79,16 @@ private fun printedBags(text: String): String = bagCount.findAll(text)
     .map { it.groupValues[1] + " пакетик" + it.groupValues[2].lowercase() }
     .distinct().singleOrNull().orEmpty()
 
+private val netWeight = Regex("""[净淨凈]含量\s*[:：]?\s*([1-9]\d{0,3}\s*(?:克|g))(?![\p{L}\d])""", RegexOption.IGNORE_CASE)
+
+private fun printedWeight(raw: String) = netWeight.findAll(raw).map { it.groupValues[1] }
+    .distinct().singleOrNull().orEmpty()
+
+internal fun ScanUiState.Review.printedName(): String {
+    val heading = text.trim().lineSequence().first().substringAfter(" • ")
+    return printedChinese(heading, raw)
+}
+
 // The sidecar prepends a human-readable heading and optional quantities to the
 // corrected transcript. Plain OCR and older servers can return just the transcript.
 fun ScanUiState.Review.card(form: AddTeaForm): ScannedCard {
@@ -73,10 +99,18 @@ fun ScanUiState.Review.card(form: AddTeaForm): ScannedCard {
     val detected = parts.last().takeIf {
         it.length in 1..NameMaxLength && (lines.size > 1 || (it.length <= 60 && it.none(Char::isDigit)))
     }
-    val title = existing ?: detected ?: suggestions.firstOrNull().orEmpty()
+    val zh = printedName()
+    val names = if (zh.isBlank()) null else form.withChineseName(form.nameZh.ifBlank { zh }, exact)
+    val title = names?.nameZh ?: existing ?: detected ?: suggestions.firstOrNull().orEmpty()
     val card = ScannedCard(
         name = title.take(NameMaxLength),
-        vendor = form.vendor.ifBlank { if (parts.size == 2) parts.first() else "" },
+        chinese = names != null,
+        nameRu = names?.nameRu.orEmpty(),
+        pinyin = names?.pinyin.orEmpty(),
+        generated = names?.generated ?: TeaNames(),
+        origin = form.origin.ifBlank { printedOrigin(raw) },
+        vendor = form.vendor.ifBlank { if (parts.size == 2 && !isRegion(parts.first())) parts.first() else "" },
+        weight = printedWeight(raw),
         bags = printedBags(text),
         type = if (existing != null || form.type != TeaType.GREEN) form.type
         else labelType(title) ?: labelType(text) ?: TeaType.OTHER,
@@ -87,7 +121,7 @@ fun ScanUiState.Review.card(form: AddTeaForm): ScannedCard {
         endings.any { value.endsWith(it, ignoreCase = true) }
     }.orEmpty()
     return card.copy(
-        weight = fact("г", "гр", "г.", "гр.", "g", "克").takeUnless { it.endsWith("bag", true) }.orEmpty(),
+        weight = fact("г", "гр", "г.", "гр.", "g", "克").takeUnless { it.endsWith("bag", true) }.orEmpty().ifBlank { card.weight },
         bags = fact("пак.", "пак", "bag", "bags", "袋").ifBlank { card.bags },
         temperature = values.firstOrNull { '°' in it || '℃' in it }.orEmpty(),
         time = fact("минут", "минуты", "минуту", "минута", "мин", "мин.", "сек", "сек.", "секунд", "min", "sec", "分钟", "秒"),

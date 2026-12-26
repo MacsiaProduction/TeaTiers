@@ -347,7 +347,14 @@ class AddTeaViewModel @Inject constructor(
                         val suggestions = if (_editingTeaId.value == null) {
                             catalogRepository.suggestNames(result.text, result.corrected)
                         } else emptyList()
-                        _scan.value = ScanUiState.Review(result.corrected, suggestions)
+                        val review = ScanUiState.Review(result.corrected, suggestions, result.text)
+                        val zh = review.printedName()
+                        _scan.value = if (zh.isEmpty() || _editingTeaId.value != null) review
+                        else {
+                            val match = catalogRepository.cachedChineseName(zh)
+                                ?: chineseKey(zh).takeIf { it != zh }?.let { catalogRepository.cachedChineseName(it) }
+                            review.copy(exact = match)
+                        }
                     }
                 OcrResult.Offline -> failScan(R.string.ocr_offline)
                 OcrResult.TooLarge -> failScan(R.string.ocr_image_too_large)

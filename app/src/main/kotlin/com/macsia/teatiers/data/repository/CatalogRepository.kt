@@ -145,6 +145,7 @@ interface CatalogRepository {
      *  [type], when set, narrows to one category (UX-F-1) — ignored by the offline cache fallback. */
     /** No network access: a label may contain private text which has not been reviewed yet. */
     suspend fun suggestNames(raw: String, corrected: String): List<String> = emptyList()
+    suspend fun cachedChineseName(name: String): CatalogTea? = null
 
     suspend fun search(query: String, type: TeaType? = null, limit: Int = DEFAULT_LIMIT): CatalogSearchResult
 
@@ -197,6 +198,16 @@ class DefaultCatalogRepository @Inject constructor(
         } catch (_: android.database.sqlite.SQLiteException) {
             emptyList()
         }
+    }
+
+    override suspend fun cachedChineseName(name: String): CatalogTea? = try {
+        catalogDao.search(escapeLike(name), null, 500).asSequence().map { it.toDomain() }
+            .filter { tea ->
+                tea.verificationStatus.equals("verified", true) &&
+                    tea.names.any { it.locale.startsWith("zh") && it.name == name }
+            }.singleOrNull()
+    } catch (_: android.database.sqlite.SQLiteException) {
+        null
     }
 
     private suspend fun cacheResults(teas: List<CatalogTea>) {

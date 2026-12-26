@@ -296,6 +296,8 @@
     <string name="field_pinyin">Пиньинь</string>
     <string name="field_name_zh">Название (кит.)</string>
     <string name="field_type">Тип</string>
+    <string name="scan_production">Регион производства</string>
+    <string name="scan_origin_unknown">Место производства не подтверждено. Можно оставить пустым.</string>
     <string name="field_origin">Происхождение</string>
     <!-- P1-1 sample identity (#132): which physical sample of the catalog tea this is. -->
     <string name="field_sample_section">Образец</string>

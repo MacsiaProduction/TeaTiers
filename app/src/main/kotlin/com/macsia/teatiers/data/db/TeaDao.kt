@@ -315,7 +315,8 @@ abstract class TeaDao {
         val nameZh = current.nameZh?.takeIf { it.isNotBlank() } ?: candidateNameZh
         val pinyin = current.pinyin?.takeIf { it.isNotBlank() } ?: candidatePinyin
         val nameEn = current.nameEn?.takeIf { it.isNotBlank() } ?: candidateNameEn
-        val origin = current.origin?.takeIf { it.isNotBlank() } ?: candidateOrigin
+        // A Chinese sample's production region cannot be established from a cultivar match.
+        val origin = current.origin?.takeIf { it.isNotBlank() } ?: candidateOrigin.takeIf { current.nameZh.isNullOrBlank() }
         val shortBlurb = current.shortBlurb?.takeIf { it.isNotBlank() } ?: candidateShortBlurb
         // Never silently replace a user-set type. `OTHER` is the add-form default ("didn't choose"),
         // so adopt the catalog's classification only then; otherwise keep what the user picked.
