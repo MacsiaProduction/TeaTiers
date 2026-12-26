@@ -33,7 +33,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
 COPY --from=models /opt/ocr-models /opt/ocr-models
 # The FastAPI app + its sidecar modules: name_match (run 18, name recovery) and description_correct
 # (run 19, dictionary-gated description cleanup). app.py imports description_correct at startup.
-COPY app.py name_match.py description_correct.py ./
+COPY app.py name_match.py description_correct.py ornith.py ./
 ENV OCR_MODELS_DIR=/opt/ocr-models
 
 USER appuser

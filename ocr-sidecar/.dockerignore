@@ -2,6 +2,7 @@
 # (test_*.py stay out — they aren't in the runtime image).
 *
 !app.py
+!ornith.py
 !name_match.py
 !description_correct.py
 !requirements.txt

@@ -30,6 +30,7 @@ from PIL import Image
 import io
 
 from description_correct import correct_description
+from ornith import enrich
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("ocr-sidecar")
@@ -251,7 +252,7 @@ async def ocr(request: Request, file: UploadFile = File(...)) -> JSONResponse:
     # Decompression-bomb guard: reject by decoded pixel count before the big allocation.
     if not within_pixel_budget(data):
         raise HTTPException(status_code=413, detail="image dimensions too large")
-    started = time.time()
+    started = time.monotonic()
     # One inference at a time (review N6): hold the single worker exclusively so a kill-on-timeout can
     # never cancel a concurrently-submitted sibling's future (which would surface as an unhandled
     # CancelledError → 500). Other in-flight requests wait here, not on the pool.
@@ -285,5 +286,7 @@ async def ocr(request: Request, file: UploadFile = File(...)) -> JSONResponse:
             raise HTTPException(status_code=500, detail="recognition failed")
     # A successful inference proves the worker is warmed (re-arms readiness after a respawn; OCR-P2-1).
     _ready = True
-    log.info("ocr ok: %d bytes -> %d chars in %d ms", len(data), len(result["text"]), int(1000 * (time.time() - started)))
+    # Keep raw OCR intact and leave headroom for the backend's 20 s read timeout.
+    await enrich(data, result, 17.0 - (time.monotonic() - started))
+    log.info("ocr ok: %d bytes -> %d chars in %d ms", len(data), len(result["text"]), int(1000 * (time.monotonic() - started)))
     return JSONResponse(result)
