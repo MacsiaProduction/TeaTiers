@@ -37,6 +37,33 @@ class Backups(unittest.TestCase):
     def issue(self):
         return issue_teatiers(self.key).replace('-', '')
 
+    def test_journal_v3_guard(self):
+        src = io.BytesIO(archive("original"))
+        with zipfile.ZipFile(src) as z:
+            data = json.loads(z.read("backup.json"))
+        entry = dict(teaId="t", id="a", tastedAt=1766600000000, rating=5, brewing="90 °C", note="Мёд")
+        tea = data["teas"][0]
+        tea.update(status="AVAILABLE", initialMg=100000, remainingMg=20000, paidKopecks=45000)
+        data.update(formatVersion=3, tastings=[entry])
+
+        def check():
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("backup.json", json.dumps(data))
+                z.writestr("photos/p.jpg", b"fixture")
+            return validate(buf)
+
+        self.assertTrue(check())
+        for target, key, bad in [(entry, "teaId", "missing"), (entry, "rating", True), (entry, "rating", 6),
+                                 (entry, "note", "a" * 4001), (tea, "status", "FINISHED"),
+                                 (tea, "remainingMg", 100001), (tea, "paidKopecks", -1),
+                                 (data, "tastings", [entry, entry]), (data, "formatVersion", 2)]:
+            old = target[key]
+            target[key] = bad
+            with self.assertRaises(ValueError):
+                check()
+            target[key] = old
+
     def test_shared_android_fixture(self):
         fixture = Path(__file__).resolve().parents[2] / "app/src/test/resources/backup-v2.json"
         data = json.loads(fixture.read_text())

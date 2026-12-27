@@ -353,6 +353,31 @@ abstract class TeaDao {
     @Query("SELECT * FROM placements")
     abstract suspend fun allPlacements(): List<PlacementEntity>
 
+    @Insert
+    abstract suspend fun insertTastings(entries: List<TastingEntity>)
+
+    /** Capture the delete/undo payload in the same transaction as the cascade. */
+    @Transaction
+    open suspend fun takeTea(teaId: String): Pair<TeaWithChildren, List<PlacementEntity>>? {
+        val sample = loadTea(teaId) ?: return null
+        val placements = allPlacements().filter { it.teaId == teaId }
+        deleteTea(teaId)
+        return sample to placements
+    }
+
+    @Query("SELECT * FROM tastings ORDER BY tastedAt DESC, id")
+    abstract suspend fun allTastings(): List<TastingEntity>
+
+    @Query("UPDATE tea_samples SET status=:status, initialMg=:initial, remainingMg=:remaining, " +
+        "paidKopecks=:paid WHERE id=:teaId")
+    abstract suspend fun updateStock(teaId: String, status: String?, initial: Long?, remaining: Long?, paid: Long?): Int
+
+    @Query("UPDATE tastings SET rating=:rating, brewing=:brewing, note=:note WHERE id=:id AND teaId=:teaId")
+    abstract suspend fun editTasting(teaId: String, id: String, rating: Int, brewing: String, note: String): Int
+
+    @Query("DELETE FROM tastings WHERE id=:id AND teaId=:teaId")
+    abstract suspend fun removeTasting(teaId: String, id: String): Int
+
     @Query("SELECT * FROM tea_flavors")
     abstract suspend fun allFlavors(): List<FlavorEntity>
 
@@ -401,6 +426,7 @@ abstract class TeaDao {
         teas = allTeaRows(),
         placements = allPlacements(),
         flavors = allFlavors(),
+        tastings = allTastings(),
         purchases = allPurchases(),
         photos = allPhotos(),
     )
@@ -427,6 +453,7 @@ abstract class TeaDao {
             data.purchases,
             data.photos,
         )
+        if (data.tastings.isNotEmpty()) insertTastings(data.tastings)
     }
 
     /**
@@ -475,6 +502,7 @@ abstract class TeaDao {
         purchases: List<PurchaseLocationEntity>,
         placements: List<PlacementEntity>,
         photos: List<PhotoEntity>,
+        tastings: List<TastingEntity> = emptyList(),
     ) {
         tea.catalogTeaId?.let { insertRefStub(it, tea.type) }
         insertTeas(listOf(tea))
@@ -482,6 +510,7 @@ abstract class TeaDao {
         insertPurchases(purchases)
         if (placements.isNotEmpty()) insertPlacements(placements)
         if (photos.isNotEmpty()) insertPhotos(photos)
+        if (tastings.isNotEmpty()) insertTastings(tastings)
     }
 
     /**

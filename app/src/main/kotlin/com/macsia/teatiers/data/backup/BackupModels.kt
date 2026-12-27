@@ -7,6 +7,10 @@ import com.macsia.teatiers.data.db.PhotoEntity
 import com.macsia.teatiers.data.db.PlacementEntity
 import com.macsia.teatiers.data.db.PurchaseLocationEntity
 import com.macsia.teatiers.data.db.SeedEntities
+import com.macsia.teatiers.data.db.TastingEntity
+import com.macsia.teatiers.domain.model.Inventory
+import com.macsia.teatiers.domain.model.Tasting
+import com.macsia.teatiers.domain.model.TeaStatus
 import com.macsia.teatiers.data.db.TeaSampleEntity
 import com.macsia.teatiers.data.db.TierEntity
 import com.macsia.teatiers.viewmodel.NameMaxLength
@@ -28,7 +32,7 @@ import kotlinx.serialization.Serializable
  * v1→v2 up-converter (the pre-v7 collection was mock data — owner decision 2026-06-23), but a restore
  * always derives a ref stub for any linked sample so the `catalogTeaId` FK can never dangle (finding #13).
  */
-const val BACKUP_FORMAT_VERSION = 2
+const val BACKUP_FORMAT_VERSION = 3
 const val BACKUP_JSON_ENTRY = "backup.json"
 const val BACKUP_PHOTO_DIR = "photos/"
 
@@ -45,6 +49,7 @@ data class BackupBundle(
     val flavors: List<BackupFlavor> = emptyList(),
     val purchases: List<BackupPurchase> = emptyList(),
     val photos: List<BackupPhoto> = emptyList(),
+    val tastings: List<BackupTasting> = emptyList(),
 )
 
 @Serializable
@@ -116,6 +121,20 @@ data class BackupTea(
     // v9 created-at (R4-F-1). Defaulted so an older bundle still decodes; without it a restore would
     // silently reset every sample's creation time (and the "recently added" ordering) to null.
     val createdAtEpochMs: Long? = null,
+    val status: String? = null,
+    val initialMg: Long? = null,
+    val remainingMg: Long? = null,
+    val paidKopecks: Long? = null,
+)
+
+@Serializable
+data class BackupTasting(
+    val id: String,
+    val teaId: String,
+    val tastedAt: Long,
+    val rating: Int,
+    val brewing: String,
+    val note: String,
 )
 
 @Serializable
@@ -186,9 +205,11 @@ fun SeedEntities.toBundle(exportedAtEpochMs: Long, appVersion: String): BackupBu
             it.id, it.nameRu, it.nameZh, it.pinyin, it.nameEn, it.type, it.origin, it.shortBlurb, it.notes,
             it.catalogTeaId, it.enrichmentState,
             it.vendor, it.product, it.harvestYear, it.batch, it.grade, it.displayNamePref, it.createdAtEpochMs,
+            it.status, it.initialMg, it.remainingMg, it.paidKopecks,
         )
     },
     placements = placements.map { BackupPlacement(it.id, it.boardId, it.teaId, it.tierId, it.position) },
+    tastings = tastings.map { BackupTasting(it.id, it.teaId, it.tastedAt, it.rating, it.brewing, it.note) },
     flavors = flavors.map { BackupFlavor(it.teaId, it.dimension, it.intensity, it.position) },
     purchases = purchases.map { BackupPurchase(it.id, it.teaId, it.position, it.kind, it.label, it.value) },
     photos = photos.map { photo ->
@@ -227,6 +248,7 @@ fun BackupBundle.toSeedEntities(restoredPaths: Map<String, String>): SeedEntitie
             it.type, it.origin, it.shortBlurb, it.notes,
             it.catalogTeaId, it.enrichmentState,
             it.vendor, it.product, it.harvestYear, it.batch, it.grade, it.displayNamePref, it.createdAtEpochMs,
+            it.status, it.initialMg, it.remainingMg, it.paidKopecks,
         )
     }
     // Restore the bundle's refs, then union in a stub for any linked sample whose ref is missing from
@@ -246,6 +268,7 @@ fun BackupBundle.toSeedEntities(restoredPaths: Map<String, String>): SeedEntitie
         tiers = tiers.map { TierEntity(it.id, it.boardId, it.label, it.position, it.colorArgb) },
         catalogRefs = refRows,
         teas = teaRows,
+        tastings = tastings.map { TastingEntity(it.id, it.teaId, it.tastedAt, it.rating, it.brewing, it.note) },
         // Dedup on the UNIQUE(boardId, teaId) index (like flavors below): a malformed/merged bundle
         // with two placements of the same tea on one board would otherwise abort the whole replaceAll.
         placements = placements.distinctBy { it.boardId to it.teaId }
@@ -272,4 +295,19 @@ fun BackupBundle.toSeedEntities(restoredPaths: Map<String, String>): SeedEntitie
             )
         },
     )
+}
+
+/** Validate before staging the undo archive or touching live photos. */
+internal fun BackupBundle.validateJournal() {
+    val ids = teas.mapTo(hashSetOf()) { it.id }
+    val seen = hashSetOf<String>()
+    require(formatVersion >= 3 || tastings.isEmpty())
+    for (row in tastings) {
+        require(row.teaId in ids && seen.add(row.id))
+        Tasting(row.id, row.tastedAt, row.rating, row.brewing, row.note)
+    }
+    for (t in teas) {
+        val stock = Inventory(t.status?.let(TeaStatus::valueOf), t.initialMg, t.remainingMg, t.paidKopecks)
+        require(formatVersion >= 3 || stock == Inventory())
+    }
 }

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, trunk, feat/device-backups]
+    branches: [main, trunk, feat/device-backups, feat/collection-overview]
   pull_request:
 
 permissions:

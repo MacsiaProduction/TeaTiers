@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
@@ -23,7 +24,11 @@ class MyTeasViewModel @Inject constructor(
     repository: TeaBoardRepository,
 ) : ViewModel() {
 
-    private data class Selection(val type: TeaType? = null, val unplaced: Boolean = false)
+    private data class Selection(
+        val type: TeaType? = null,
+        val unplaced: Boolean = false,
+        val filters: TeaFilters = TeaFilters(),
+    )
 
     private val query = MutableStateFlow("")
     private val filter = MutableStateFlow(Selection())
@@ -35,15 +40,24 @@ class MyTeasViewModel @Inject constructor(
 
     /** Tapping the active chip clears the filter; tapping another switches to it. */
     fun toggleType(type: TeaType) {
-        filter.value = if (filter.value.type == type) Selection() else Selection(type)
+        filter.value = filter.value.copy(type = type.takeUnless { filter.value.type == it }, unplaced = false)
     }
 
     fun toggleUnplaced() {
-        filter.value = Selection(unplaced = !filter.value.unplaced)
+        filter.value = filter.value.copy(type = null, unplaced = !filter.value.unplaced)
     }
 
     /** The All chip clears both the type and the unplaced selection. */
     fun clearTypeFilter() {
+        filter.value = Selection(filters = filter.value.filters)
+    }
+
+    fun setFilters(filters: TeaFilters) {
+        filter.value = filter.value.copy(filters = filters)
+    }
+
+    fun resetSearch() {
+        query.value = ""
         filter.value = Selection()
     }
 
@@ -55,16 +69,16 @@ class MyTeasViewModel @Inject constructor(
     // Debounce the expensive query match, but keep the input field responsive on each keystroke.
     @OptIn(FlowPreview::class)
     private val filtered = combine(
-        repository.allTeas,
+        repository.allTeas.map { it to summarize(it) },
         repository.boards,
         query.debounce { q -> if (q.isEmpty()) 0L else CATALOG_SEARCH_DEBOUNCE_MS },
         filter,
         sort,
-    ) { teas, boards, q, selection, sortOption ->
+    ) { (teas, stats), boards, q, selection, sortOption ->
         val counts = placementCounts(boards)
         val types = teas.mapTo(mutableSetOf()) { it.type }
         val hasUnplaced = teas.any { it.id !in counts }
-        val matches = filterMyTeas(teas, q, null, sortOption)
+        val matches = filterMyTeas(teas.filter(selection.filters::matches), q, null, sortOption)
         val byType = matches.groupingBy { it.type }.eachCount()
         MyTeasUiState(
             typeFilter = selection.type,
@@ -78,6 +92,8 @@ class MyTeasViewModel @Inject constructor(
             }.associateWith { byType[it] ?: 0 },
             unplacedCount = if (hasUnplaced || selection.unplaced) matches.count { it.id !in counts } else null,
             totalCount = matches.size,
+            stats = stats,
+            filters = selection.filters,
             collectionEmpty = teas.isEmpty(),
             loading = false,
         )

@@ -30,6 +30,8 @@ data class MyTeasUiState(
     val unplacedCount: Int? = null,
     val unplacedOnly: Boolean = false,
     val totalCount: Int = 0,
+    val filters: TeaFilters = TeaFilters(),
+    val stats: CollectionStats = CollectionStats(),
     /** Whether the user has any teas at all — distinguishes "empty collection" from "no matches". */
     val collectionEmpty: Boolean = true,
     /** True until Room's first emission (UX3-P2-3) so the screen shows a spinner instead of flashing
@@ -120,7 +122,8 @@ internal fun Tea.matchesQuery(needle: String): Boolean {
         val folded = word.pinyinKey()
         val key = chineseKey(word)
         (folded.isNotEmpty() && folded in latin) ||
-            category.contains(word) || notes?.contains(word, ignoreCase = true) == true ||
+            category.contains(word) || tastings.any { it.note.contains(word, true) || it.brewing.contains(word, true) } ||
+            notes?.contains(word, ignoreCase = true) == true ||
             harvestYear?.toString()?.contains(word) == true ||
             if (word.any { it in '\u3400'..'\u9fff' }) chinese.any { key in it }
             else fields.any { field ->

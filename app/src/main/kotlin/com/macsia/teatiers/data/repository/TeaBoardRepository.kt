@@ -10,6 +10,10 @@ import com.macsia.teatiers.data.db.PhotoPosition
 import com.macsia.teatiers.data.db.PlacementEntity
 import com.macsia.teatiers.data.db.PlacementMove
 import com.macsia.teatiers.data.db.PurchaseLocationEntity
+import com.macsia.teatiers.data.db.TastingEntity
+import com.macsia.teatiers.data.db.entity
+import com.macsia.teatiers.domain.model.Inventory
+import com.macsia.teatiers.domain.model.Tasting
 import com.macsia.teatiers.data.db.TeaDao
 import com.macsia.teatiers.data.db.TeaMatchKeyRow
 import com.macsia.teatiers.data.db.TeaMergeFields
@@ -99,6 +103,7 @@ data class DeletedTea(
     val purchases: List<PurchaseLocationEntity>,
     val placements: List<PlacementEntity>,
     val photos: List<PhotoEntity>,
+    val tastings: List<TastingEntity> = emptyList(),
 )
 
 /**
@@ -465,18 +470,26 @@ class TeaBoardRepository @Inject constructor(
      * (see [init]); this trades an immediate file delete for a recoverable one.
      */
     suspend fun deleteTea(teaId: String): DeletedTea? {
-        val tea = dao.loadTeaRow(teaId) ?: return null
-        val flavors = dao.allFlavors().filter { it.teaId == teaId }
-        val purchases = dao.allPurchases().filter { it.teaId == teaId }
-        val placements = dao.allPlacements().filter { it.teaId == teaId }
-        val photos = dao.loadPhotos(teaId)
-        dao.deleteTea(teaId)
-        return DeletedTea(tea, flavors, purchases, placements, photos)
+        val (sample, placements) = dao.takeTea(teaId) ?: return null
+        return DeletedTea(sample.tea, sample.flavors, sample.purchases, placements, sample.photos, sample.tastings)
+    }
+
+    suspend fun updateStock(id: String, stock: Inventory) {
+        check(dao.updateStock(id, stock.status?.name, stock.initialMg, stock.remainingMg, stock.paidKopecks) == 1)
+    }
+
+    suspend fun recordTasting(id: String, entry: Tasting, editing: Boolean) {
+        if (editing) check(dao.editTasting(id, entry.id, entry.rating, entry.brewing, entry.note) == 1)
+        else dao.insertTastings(listOf(entry.entity(id)))
+    }
+
+    suspend fun removeTasting(id: String, entryId: String) {
+        check(dao.removeTasting(id, entryId) == 1)
     }
 
     /** Re-inserts a tea removed by [deleteTea] from its [DeletedTea] snapshot (Undo). */
     suspend fun restoreTea(deleted: DeletedTea) {
-        dao.restoreTea(deleted.tea, deleted.flavors, deleted.purchases, deleted.placements, deleted.photos)
+        dao.restoreTea(deleted.tea, deleted.flavors, deleted.purchases, deleted.placements, deleted.photos, deleted.tastings)
     }
 
     /**

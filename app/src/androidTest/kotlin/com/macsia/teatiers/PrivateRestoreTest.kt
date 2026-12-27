@@ -9,6 +9,7 @@ import android.os.Bundle
 import com.macsia.teatiers.data.db.MIGRATION_6_7
 import com.macsia.teatiers.data.db.MIGRATION_7_8
 import com.macsia.teatiers.data.db.MIGRATION_8_9
+import com.macsia.teatiers.data.db.MIGRATION_9_10
 import com.macsia.teatiers.data.repository.CatalogDetailResult
 import com.macsia.teatiers.data.repository.CatalogSearchResult
 import com.macsia.teatiers.data.repository.DefaultCatalogRepository
@@ -24,6 +25,11 @@ import androidx.work.WorkManager
 import com.macsia.teatiers.data.backup.BackupEntry
 import com.macsia.teatiers.data.backup.BackupManager
 import com.macsia.teatiers.data.backup.BackupResult
+import com.macsia.teatiers.data.db.TastingEntity
+import com.macsia.teatiers.data.db.toDomain
+import com.macsia.teatiers.data.db.toEntities
+import com.macsia.teatiers.domain.model.Tea
+import com.macsia.teatiers.domain.model.TeaType
 import com.macsia.teatiers.data.db.TeaDatabase
 import com.macsia.teatiers.data.photos.AndroidPhotoStore
 import dagger.hilt.android.EntryPointAccessors
@@ -37,6 +43,45 @@ import org.junit.Test
 class PrivateRestoreTest {
     private fun report(message: String) {
         InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply { putString("proof", message) })
+    }
+
+    @Test
+    fun journalArchiveAndUndo() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val tmp = Files.createTempDirectory(ctx.cacheDir.toPath(), "journal-test").toFile()
+        val isolated = object : ContextWrapper(ctx) {
+            override fun getFilesDir(): File = tmp.resolve("files").apply { mkdirs() }
+            override fun getCacheDir(): File = tmp.resolve("cache").apply { mkdirs() }
+        }
+        val scratch = Room.inMemoryDatabaseBuilder(ctx, TeaDatabase::class.java).build()
+        try {
+            runBlocking {
+                val dao = scratch.teaDao()
+                val sample = Tea(id = "sample", nameZh = "滇紅茶", type = TeaType.BLACK, notes = "Общая заметка")
+                dao.insertTeas(listOf(sample.toEntities().tea))
+                check(dao.updateStock(sample.id, "AVAILABLE", 150000, 50125, 100000) == 1)
+                val entries = listOf(
+                    TastingEntity("a", sample.id, 100, 4, "90 °C", "Мёд"),
+                    TastingEntity("b", sample.id, 200, 5, "95 °C", "Фрукты"),
+                )
+                dao.insertTastings(entries)
+                val manager = BackupManager(isolated, dao, AndroidPhotoStore(isolated))
+                manager.withSnapshot { file, count ->
+                    check(count == 1)
+                    check(dao.removeTasting(sample.id, "a") == 1)
+                    check(dao.removeTasting("another", "b") == 0)
+                    check(manager.importFrom(android.net.Uri.fromFile(file)) is BackupResult.Imported)
+                    val tea = checkNotNull(dao.loadTea(sample.id)).toDomain()
+                    check(tea.tastings.map { it.note } == listOf("Фрукты", "Мёд"))
+                    check(tea.notes == sample.notes && tea.inventory.per100g == 66667L && tea.inventory.remainingMg == 50125L)
+                    check(manager.restoreSafetyBackup() is BackupResult.Imported)
+                    check(dao.allTastings() == listOf(entries.last()))
+                }
+            }
+        } finally {
+            scratch.close()
+            tmp.deleteRecursively()
+        }
     }
 
     @Test
@@ -63,11 +108,11 @@ class PrivateRestoreTest {
                 db.version = 6
             }
             val migrated = Room.databaseBuilder(ctx, TeaDatabase::class.java, path)
-                .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build()
+                .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build()
             try {
                 val rows = runBlocking { migrated.teaDao().exportSnapshot() }
                 check(rows.teas.single().notes == "茶" && rows.catalogRefs.single().id == 1L)
-                report("room_6_9=ok")
+                report("room_6_10=ok")
             } finally { migrated.close() }
         } finally { ctx.deleteDatabase(path) }
     }

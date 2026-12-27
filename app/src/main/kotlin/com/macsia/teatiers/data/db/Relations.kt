@@ -12,6 +12,8 @@ data class TeaWithChildren(
     val purchases: List<PurchaseLocationEntity>,
     @Relation(parentColumn = "id", entityColumn = "teaId")
     val photos: List<PhotoEntity>,
+    @Relation(parentColumn = "id", entityColumn = "teaId")
+    val tastings: List<TastingEntity> = emptyList(),
 )
 
 /**

@@ -86,13 +86,15 @@ fun MyTeasScreen(
     viewModel: MyTeasViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var statistics by remember { mutableStateOf(false) }
+    if (statistics) StatisticsDialog(state.stats) { statistics = false }
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.my_teas_title)) },
+                title = { Text(stringResource(R.string.my_teas_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -102,6 +104,9 @@ fun MyTeasScreen(
                     }
                 },
                 actions = {
+                    if (!state.collectionEmpty) TextButton(onClick = { statistics = true }) {
+                        Text(stringResource(R.string.stats_action))
+                    }
                     // ponytail: material-icons-core has no Sort glyph and pulling in the much larger
                     // -extended artifact for one icon isn't worth it; List reads close enough. R4-JRN-1:
                     // a tooltip surfaces "Сортировка" on long-press/hover so this List glyph isn't
@@ -133,6 +138,7 @@ fun MyTeasScreen(
         },
     ) { innerPadding ->
         CollectionList(
+            onFilters = viewModel::setFilters, reset = viewModel::resetSearch,
             state = state, onQuery = viewModel::setQuery, onAll = viewModel::clearTypeFilter,
             onType = viewModel::toggleType, onUnplaced = viewModel::toggleUnplaced, onOpenTea = onOpenTea,
             modifier = Modifier.fillMaxSize().padding(innerPadding),
@@ -177,7 +183,11 @@ internal fun CollectionList(
     onUnplaced: () -> Unit,
     onOpenTea: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onFilters: (com.macsia.teatiers.viewmodel.TeaFilters) -> Unit = {},
+    reset: () -> Unit = { onAll(); onQuery("") },
 ) {
+    var showFilters by remember { mutableStateOf(false) }
+    if (showFilters) CollectionFilters(state.filters, { showFilters = false }, onFilters)
     Column(modifier) {
         TeaSearchField(state.query, onQuery, stringResource(R.string.my_teas_search_hint))
         if (!state.collectionEmpty) {
@@ -186,6 +196,12 @@ internal fun CollectionList(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                FilterChip(
+                    selected = state.filters.count > 0,
+                    onClick = { showFilters = true },
+                    label = { Text(if (state.filters.count == 0) stringResource(R.string.filter_action)
+                        else stringResource(R.string.filter_active, state.filters.count)) },
+                )
                 CountChip(R.string.my_teas_filter_all, state.totalCount, state.typeFilter == null && !state.unplacedOnly, onAll)
                 state.unplacedCount?.let {
                     CountChip(R.string.my_teas_no_board, it, state.unplacedOnly, onUnplaced)
@@ -209,7 +225,7 @@ internal fun CollectionList(
             state.items.isEmpty() -> EmptyMyTeas(
                 title = stringResource(R.string.my_teas_none_found),
                 hint = null,
-                reset = { onAll(); onQuery("") },
+                reset = reset,
             )
             else -> LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -294,6 +310,7 @@ internal fun MyTeaRow(tea: Tea, boardText: String, onClick: () -> Unit, modifier
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                InventoryLine(tea)
                 // Display-only enrichment state (UX3-P1-4): My Teas showed nothing for an in-flight /
                 // failed resolve. Retry lives on the detail screen (this row is one merged TalkBack
                 // button, so a nested retry control here would break that), reached by tapping through.

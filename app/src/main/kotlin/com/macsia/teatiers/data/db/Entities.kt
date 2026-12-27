@@ -102,6 +102,10 @@ data class TeaSampleEntity(
     // v9 (R4-F-1): wall-clock ms the sample was first added; nullable — pre-v9 rows and seed data
     // carry null. Drives the My Teas "recently added" sort.
     val createdAtEpochMs: Long? = null,
+    val status: String? = null,
+    val initialMg: Long? = null,
+    val remainingMg: Long? = null,
+    val paidKopecks: Long? = null,
 )
 
 /**
@@ -250,4 +254,19 @@ data class PhotoEntity(
     val license: String?,
     val sourceUrl: String?,
     val createdAtEpochMs: Long,
+)
+
+@Entity(
+    tableName = "tastings",
+    foreignKeys = [ForeignKey(entity = TeaSampleEntity::class, parentColumns = ["id"],
+        childColumns = ["teaId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("teaId")],
+)
+data class TastingEntity(
+    @PrimaryKey val id: String,
+    val teaId: String,
+    val tastedAt: Long,
+    val rating: Int,
+    val brewing: String,
+    val note: String,
 )

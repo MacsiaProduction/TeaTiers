@@ -11,6 +11,7 @@ import com.macsia.teatiers.data.db.PurchaseLocationEntity
 import com.macsia.teatiers.data.db.TeaDao
 import com.macsia.teatiers.data.db.TeaMatchKeyRow
 import com.macsia.teatiers.data.db.TeaSampleEntity
+import com.macsia.teatiers.data.db.TastingEntity
 import com.macsia.teatiers.data.db.TeaWithChildren
 import com.macsia.teatiers.data.db.TierEntity
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +34,7 @@ class FakeTeaDao : TeaDao() {
     private val catalogRefs = mutableListOf<CatalogRefEntity>()
     private val teas = mutableListOf<TeaSampleEntity>()
     private val placements = mutableListOf<PlacementEntity>()
+    private val tastings = mutableListOf<TastingEntity>()
     private val flavors = mutableListOf<FlavorEntity>()
     private val purchases = mutableListOf<PurchaseLocationEntity>()
     private val photos = mutableListOf<PhotoEntity>()
@@ -53,6 +55,7 @@ class FakeTeaDao : TeaDao() {
         teas.firstOrNull { it.id == teaId }?.let { tea ->
             TeaWithChildren(
                 tea = tea,
+                tastings = tastings.filter { it.teaId == tea.id },
                 flavors = flavors.filter { it.teaId == tea.id },
                 purchases = purchases.filter { it.teaId == tea.id },
                 photos = photos.filter { it.teaId == tea.id },
@@ -173,6 +176,35 @@ class FakeTeaDao : TeaDao() {
 
     override suspend fun allPlacements(): List<PlacementEntity> = placements.toList()
 
+    override suspend fun insertTastings(entries: List<TastingEntity>) {
+        tastings += entries
+        refresh()
+    }
+
+    override suspend fun allTastings() = tastings.toList()
+
+    override suspend fun updateStock(teaId: String, status: String?, initial: Long?, remaining: Long?, paid: Long?): Int {
+        val i = teas.indexOfFirst { it.id == teaId }
+        if (i < 0) return 0
+        teas[i] = teas[i].copy(status = status, initialMg = initial, remainingMg = remaining, paidKopecks = paid)
+        refresh()
+        return 1
+    }
+
+    override suspend fun editTasting(teaId: String, id: String, rating: Int, brewing: String, note: String): Int {
+        val i = tastings.indexOfFirst { it.id == id && it.teaId == teaId }
+        if (i < 0) return 0
+        tastings[i] = tastings[i].copy(rating = rating, brewing = brewing, note = note)
+        refresh()
+        return 1
+    }
+
+    override suspend fun removeTasting(teaId: String, id: String): Int {
+        if (!tastings.removeAll { it.id == id && it.teaId == teaId }) return 0
+        refresh()
+        return 1
+    }
+
     override suspend fun allFlavors(): List<FlavorEntity> = flavors.toList()
 
     override suspend fun allPurchases(): List<PurchaseLocationEntity> = purchases.toList()
@@ -192,6 +224,7 @@ class FakeTeaDao : TeaDao() {
         teas.clear()
         placements.clear()
         flavors.clear()
+        tastings.clear()
         purchases.clear()
         photos.clear()
         refresh()
@@ -242,6 +275,7 @@ class FakeTeaDao : TeaDao() {
         if (teas.removeAll { it.id == teaId }) {
             placements.removeAll { it.teaId == teaId }
             flavors.removeAll { it.teaId == teaId }
+            tastings.removeAll { it.teaId == teaId }
             purchases.removeAll { it.teaId == teaId }
             photos.removeAll { it.teaId == teaId }
             refresh()
@@ -362,6 +396,7 @@ class FakeTeaDao : TeaDao() {
         allTeasState.value = teas.map { tea ->
             TeaWithChildren(
                 tea = tea,
+                tastings = tastings.filter { it.teaId == tea.id },
                 flavors = flavors.filter { it.teaId == tea.id },
                 purchases = purchases.filter { it.teaId == tea.id },
                 photos = photos.filter { it.teaId == tea.id },
@@ -377,6 +412,7 @@ class FakeTeaDao : TeaDao() {
                         listOf(
                             TeaWithChildren(
                                 tea = tea,
+                                tastings = tastings.filter { it.teaId == tea.id },
                                 flavors = flavors.filter { it.teaId == tea.id },
                                 purchases = purchases.filter { it.teaId == tea.id },
                                 photos = photos.filter { it.teaId == tea.id },

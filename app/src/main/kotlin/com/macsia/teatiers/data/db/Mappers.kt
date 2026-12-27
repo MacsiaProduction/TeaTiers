@@ -7,6 +7,9 @@ import com.macsia.teatiers.domain.model.FlavorScore
 import com.macsia.teatiers.domain.model.PhotoSource
 import com.macsia.teatiers.domain.model.Placement
 import com.macsia.teatiers.domain.model.PurchaseLocation
+import com.macsia.teatiers.domain.model.Inventory
+import com.macsia.teatiers.domain.model.Tasting
+import com.macsia.teatiers.domain.model.TeaStatus
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaPhoto
 import com.macsia.teatiers.domain.model.TeaType
@@ -71,6 +74,8 @@ fun TeaWithChildren.toDomain(): Tea = Tea(
         FlavorScore(dimension, row.intensity.coerceIn(0, 5))
     },
     notes = tea.notes,
+    inventory = tea.inventory(),
+    tastings = tastings.sortedByDescending { it.tastedAt }.map { it.tasting() },
     vendor = tea.vendor,
     product = tea.product,
     harvestYear = tea.harvestYear,
@@ -124,6 +129,7 @@ data class SeedEntities(
     val flavors: List<FlavorEntity>,
     val purchases: List<PurchaseLocationEntity>,
     val photos: List<PhotoEntity>,
+    val tastings: List<TastingEntity> = emptyList(),
 )
 
 fun Tea.toEntities(rowId: String = id, nowMs: Long = 0L): TeaEntities {
@@ -137,6 +143,10 @@ fun Tea.toEntities(rowId: String = id, nowMs: Long = 0L): TeaEntities {
         origin = origin,
         shortBlurb = shortBlurb,
         notes = notes,
+        status = inventory.status?.name,
+        initialMg = inventory.initialMg,
+        remainingMg = inventory.remainingMg,
+        paidKopecks = inventory.paidKopecks,
         catalogTeaId = catalogTeaId,
         enrichmentState = enrichmentState.name,
         vendor = vendor,
@@ -196,6 +206,7 @@ fun List<Board>.toSeedEntities(): SeedEntities {
 
     val seenTeaIds = mutableSetOf<String>()
     val teaRows = mutableListOf<TeaSampleEntity>()
+    val tastingRows = mutableListOf<TastingEntity>()
     val flavorRows = mutableListOf<FlavorEntity>()
     val purchaseRows = mutableListOf<PurchaseLocationEntity>()
     val photoRows = mutableListOf<PhotoEntity>()
@@ -215,6 +226,7 @@ fun List<Board>.toSeedEntities(): SeedEntities {
             if (seenTeaIds.add(tea.id)) {
                 val entities = tea.toEntities()
                 teaRows += entities.tea
+                tastingRows += tea.tastings.map { it.entity(tea.id) }
                 flavorRows += entities.flavors
                 purchaseRows += entities.purchases
                 photoRows += entities.photos
@@ -234,5 +246,9 @@ fun List<Board>.toSeedEntities(): SeedEntities {
         .mapNotNull { tea -> tea.catalogTeaId?.let { it to tea.type } }
         .toMap()
         .map { (id, type) -> CatalogRefEntity(id = id, type = type, fetchedAtEpochMs = 0L) }
-    return SeedEntities(boardRows, tierRows, refRows, teaRows, placementRows, flavorRows, purchaseRows, photoRows)
+    return SeedEntities(boardRows, tierRows, refRows, teaRows, placementRows, flavorRows, purchaseRows, photoRows, tastingRows)
 }
+
+fun TeaSampleEntity.inventory() = Inventory(status?.let(TeaStatus::valueOf), initialMg, remainingMg, paidKopecks)
+fun TastingEntity.tasting() = Tasting(id, tastedAt, rating, brewing, note)
+fun Tasting.entity(teaId: String) = TastingEntity(id, teaId, tastedAt, rating, brewing, note)

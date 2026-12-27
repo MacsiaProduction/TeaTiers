@@ -50,6 +50,14 @@ class TeaDetailViewModel @Inject constructor(
 
     private val teaId = MutableStateFlow<String?>(null)
 
+    suspend fun saveStock(id: String, stock: com.macsia.teatiers.domain.model.Inventory) =
+        repository.updateStock(id, stock)
+
+    suspend fun saveTasting(id: String, tasting: com.macsia.teatiers.domain.model.Tasting, editing: Boolean) =
+        repository.recordTasting(id, tasting, editing)
+
+    suspend fun removeTasting(id: String, entry: String) = repository.removeTasting(id, entry)
+
     fun bind(teaId: String) {
         this.teaId.value = teaId
     }
@@ -81,11 +89,8 @@ class TeaDetailViewModel @Inject constructor(
             if (id == null) {
                 flowOf(TeaDetailUiState.Loading)
             } else {
-                // mapLatest so a re-emit of `boards` cancels the in-flight lookup; fine because
-                // `repository.tea` is mostly an in-memory hit anyway. A missing id resolves to
-                // NotFound (e.g. the tea was deleted) so the screen never sits blank forever.
-                repository.boards.mapLatest {
-                    repository.tea(id)?.let(TeaDetailUiState::Loaded) ?: TeaDetailUiState.NotFound
+                repository.observeTea(id).map { tea ->
+                    tea?.let(TeaDetailUiState::Loaded) ?: TeaDetailUiState.NotFound
                 }
             }
         }

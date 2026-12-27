@@ -54,13 +54,29 @@ class TeaDatabaseMigrationTest {
             .allowMainThreadQueries().build()
         try {
             val sqlite = db.openHelper.writableDatabase
-            assertEquals(9, sqlite.version)
+            assertEquals(10, sqlite.version)
             sqlite.query("SELECT identity_hash FROM room_master_table WHERE id=42").use { row ->
                 check(row.moveToFirst())
-                assertEquals("73be4f5887899400241a5fc9f25cd2e2", row.getString(0))
+                assertEquals("03c97f890a71de032e297df3da676de1", row.getString(0))
             }
-            assertEquals(2, com.macsia.teatiers.data.backup.BACKUP_FORMAT_VERSION)
+            assertEquals(3, com.macsia.teatiers.data.backup.BACKUP_FORMAT_VERSION)
         } finally { db.close() }
+    }
+
+    @Test
+    fun upgradePreservesNotesAndCascadesOnlyTheDeletedSample() {
+        helper.createDatabase(TEST_DB, 9).use { db ->
+            db.execSQL("INSERT INTO tea_samples(id,nameRu,type,notes,enrichmentState) VALUES('t','Чай','BLACK','Мёд','NONE')")
+        }
+        helper.runMigrationsAndValidate(TEST_DB, 10, true, MIGRATION_9_10).use { db ->
+            db.query("SELECT notes,status,initialMg,remainingMg,paidKopecks FROM tea_samples").use {
+                check(it.moveToFirst() && it.getString(0) == "Мёд" && (1..4).all { i -> it.isNull(i) })
+            }
+            db.execSQL("PRAGMA foreign_keys=ON")
+            db.execSQL("INSERT INTO tastings VALUES('one','t',100,4,'90 °C','茶')")
+            db.execSQL("DELETE FROM tea_samples WHERE id='t'")
+            db.query("SELECT COUNT(*) FROM tastings").use { check(it.moveToFirst() && it.getInt(0) == 0) }
+        }
     }
 
     @Test

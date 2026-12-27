@@ -27,7 +27,7 @@ def digest(value):
     return hashlib.sha256(value.encode("ascii")).hexdigest()
 
 
-# Required fields mirror the Android v2 DTOs. Optional nullable fields may be absent.
+# Required fields shared by Android v2 and v3. Optional nullable fields may be absent.
 REQUIRED = {
     "boards": ("id name", "position"),
     "tiers": ("id boardId label", "position"),
@@ -38,6 +38,41 @@ REQUIRED = {
     "purchases": ("id teaId kind value", "position"),
     "photos": ("id teaId source", "position"),
 }
+
+
+def check_journal(data, teas):
+    version = data.get("formatVersion")
+    if type(version) is not int or version not in (2, 3):
+        raise ValueError()
+    entries = data.get("tastings", [] if version == 2 else None)
+    if not isinstance(entries, list) or (version == 2 and entries):
+        raise ValueError()
+    seen = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError()
+        for field, limit in (("id", 100), ("brewing", 400), ("note", 4000)):
+            text = entry.get(field)
+            if not isinstance(text, str) or len(text.encode("utf-16-le")) > limit * 2:
+                raise ValueError()
+        if (not entry["id"].strip() or entry["id"] in seen or
+                not isinstance(entry.get("teaId"), str) or entry["teaId"] not in teas or
+                type(entry.get("rating")) is not int or not 1 <= entry["rating"] <= 5 or
+                type(entry.get("tastedAt")) is not int or not 0 < entry["tastedAt"] < 2**63):
+            raise ValueError()
+        seen.add(entry["id"])
+    for row in data["teas"]:
+        status, initial, left, paid = (row.get(k) for k in ("status", "initialMg", "remainingMg", "paidKopecks"))
+        if version == 2 and any(v is not None for v in (status, initial, left, paid)):
+            raise ValueError()
+        for n in (initial, left, paid):
+            if n is not None and (type(n) is not int or not 0 <= n <= 999999999):
+                raise ValueError()
+        if (initial == 0 or (initial is not None and left is not None and left > initial)
+                or status not in (None, "WANTED", "AVAILABLE", "FINISHED")
+                or (status == "WANTED" and (left is not None or paid is not None))
+                or (status == "FINISHED" and left != 0) or (status == "AVAILABLE" and left == 0)):
+            raise ValueError()
 
 
 def check_rows(data):
@@ -58,6 +93,7 @@ def check_rows(data):
                 raise ValueError()
             seen.add(key)
     teas = {r["id"] for r in data["teas"]}
+    check_journal(data, teas)
     boards = {r["id"] for r in data["boards"]}
     for table in ("placements", "flavors", "purchases", "photos"):
         if any(r["teaId"] not in teas for r in data[table]):
@@ -95,7 +131,7 @@ def validate(file):
             if r.flag_bits & 1 or r.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                 raise ValueError()
         data = json.loads(z.read("backup.json"))
-        if not isinstance(data, dict) or data.get("formatVersion") != 2 or not data.get("teas"):
+        if not isinstance(data, dict) or not data.get("teas"):
             raise ValueError()
         check_rows(data)
         expected = {"backup.json"}

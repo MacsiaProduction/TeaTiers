@@ -85,7 +85,7 @@ def verify():
                 with path.open("rb") as f, zipfile.ZipFile(path) as z:
                     if hashlib.file_digest(f, "sha256").hexdigest() != path.stem.split("-")[1] or z.testzip():
                         raise ValueError("damaged backup")
-                    if json.loads(z.read("backup.json"))["formatVersion"] != 2:
+                    if json.loads(z.read("backup.json"))["formatVersion"] not in (2, 3):
                         raise ValueError("unsupported format")
                 count += 1
                 path.unlink()

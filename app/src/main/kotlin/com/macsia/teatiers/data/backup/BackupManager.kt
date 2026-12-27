@@ -234,6 +234,8 @@ class BackupManager @Inject constructor(
             // update rather than claiming their (valid) backup "isn't a TeaTiers backup".
             if (bundle.formatVersion > BACKUP_FORMAT_VERSION) return BackupResult.IncompatibleVersion
 
+            if (runCatching { bundle.validateJournal() }.isFailure) return BackupResult.InvalidFile
+
             // Atomic guard (review P1-5): every photo the data declares must actually be present in the
             // archive. If any is missing, reject the WHOLE restore and leave current data untouched —
             // never half-restore (the old code silently dropped a missing photo from the imported tea).

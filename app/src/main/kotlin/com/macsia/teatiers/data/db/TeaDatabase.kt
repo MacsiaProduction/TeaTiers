@@ -38,6 +38,7 @@ import androidx.room.migration.Migration
         BoardEntity::class,
         TierEntity::class,
         TeaSampleEntity::class,
+        TastingEntity::class,
         CatalogRefEntity::class,
         PlacementEntity::class,
         FlavorEntity::class,
@@ -45,7 +46,7 @@ import androidx.room.migration.Migration
         PhotoEntity::class,
         CatalogCacheEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class TeaDatabase : RoomDatabase() {
@@ -71,4 +72,16 @@ val MIGRATION_7_8 = Migration(7, 8) { db ->
 val MIGRATION_8_9 = Migration(8, 9) { db ->
     db.execSQL("ALTER TABLE tea_samples ADD COLUMN createdAtEpochMs INTEGER")
     db.execSQL("ALTER TABLE boards ADD COLUMN createdAtEpochMs INTEGER")
+}
+
+/** Old samples have unknown stock. Existing notes are not dated tasting events. */
+val MIGRATION_9_10 = Migration(9, 10) { db ->
+    db.execSQL("ALTER TABLE tea_samples ADD COLUMN status TEXT")
+    db.execSQL("ALTER TABLE tea_samples ADD COLUMN initialMg INTEGER")
+    db.execSQL("ALTER TABLE tea_samples ADD COLUMN remainingMg INTEGER")
+    db.execSQL("ALTER TABLE tea_samples ADD COLUMN paidKopecks INTEGER")
+    db.execSQL("CREATE TABLE tastings (id TEXT NOT NULL PRIMARY KEY, teaId TEXT NOT NULL, " +
+        "tastedAt INTEGER NOT NULL, rating INTEGER NOT NULL, brewing TEXT NOT NULL, note TEXT NOT NULL, " +
+        "FOREIGN KEY(teaId) REFERENCES tea_samples(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+    db.execSQL("CREATE INDEX index_tastings_teaId ON tastings(teaId)")
 }

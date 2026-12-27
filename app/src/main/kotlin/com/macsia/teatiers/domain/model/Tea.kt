@@ -32,6 +32,8 @@ data class Tea(
     // Wall-clock ms when the sample was first added (R4-F-1); null for pre-v9 rows and seed data.
     // Drives the "recently added" sort; not shown directly.
     val createdAtEpochMs: Long? = null,
+    val inventory: Inventory = Inventory(),
+    val tastings: List<Tasting> = emptyList(),
 ) {
 
     /** The vendor/product/year/batch/grade disambiguator line, "Vendor · Product · 2024 · …", or "". */

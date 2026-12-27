@@ -10,6 +10,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.test.platform.app.InstrumentationRegistry
+import com.macsia.teatiers.domain.model.Inventory
+import com.macsia.teatiers.domain.model.TeaStatus
+import com.macsia.teatiers.domain.model.FlavorDimension
+import com.macsia.teatiers.ui.board.StockEditor
+import com.macsia.teatiers.ui.board.TastingEditor
+import com.macsia.teatiers.ui.board.CollectionFilters
+import com.macsia.teatiers.viewmodel.TeaFilters
 import com.macsia.teatiers.domain.model.Placement
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaType
@@ -56,6 +63,48 @@ class CollectionSearchTest {
         check(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
         }))
+    }
+
+    @Test
+    fun journalAndStockDialogs() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("privateDrill") == "true")
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val step = mutableStateOf(0)
+        val saved = CountDownLatch(3)
+        val stock = Inventory(TeaStatus.AVAILABLE, 150000, 50125, 100000)
+        try {
+            instrumentation.runOnMainSync {
+                activity.setContent {
+                    TeaTiersTheme {
+                        when (step.value) {
+                            0 -> StockEditor(stock, { step.value = 1 }) {
+                                if (it.status == TeaStatus.FINISHED && it.remainingMg == 0L && it.per100g == 66667L) saved.countDown()
+                            }
+                            1 -> TastingEditor(null, { step.value = 2 }, {}) {
+                                if (it.rating == 4 && it.tastedAt > 0) saved.countDown()
+                            }
+                            2 -> CollectionFilters(TeaFilters(), { step.value = 3 }) {
+                                if (it.ranges[FlavorDimension.SWEETNESS] == 3..5) saved.countDown()
+                            }
+                        }
+                    }
+                }
+            }
+            click(context.getString(R.string.stock_finished))
+            awaitNode("zero balance") { it.text?.contains(context.getString(R.string.stock_zero)) == true }
+            click(context.getString(R.string.action_save))
+            awaitNode("rating") { it.text?.contains(context.getString(R.string.journal_rating)) == true }
+            click("4")
+            click(context.getString(R.string.action_save))
+            click(context.getString(R.string.flavor_sweetness))
+            click(context.getString(R.string.filter_apply))
+            check(saved.await(3, TimeUnit.SECONDS))
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            instrumentation.waitForIdleSync()
+        }
     }
 
     @Test

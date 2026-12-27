@@ -222,7 +222,7 @@
     <string name="enrichment_already_retrying">Уже уточняем — подождите немного</string>
     <string name="delete_tea_confirm_title">Удалить чай?</string>
     <!-- %1$s — название чая на русском. Удаление сносит чай со всех подборок и стирает данные. -->
-    <string name="delete_tea_confirm_message">Чай «%1$s» исчезнет со всех подборок вместе с заметками и местами покупки. Действие необратимо.</string>
+    <string name="delete_tea_confirm_message">Чай «%1$s» исчезнет со всех подборок вместе с журналом, заметками и местами покупки. Действие необратимо.</string>
 
     <!-- Edit screen ripple notice (shared-teas): shown only when the tea sits on >1 board. -->
     <string name="edit_ripple_caption">Изменения видны во всех подборках, где есть этот чай.</string>
@@ -528,4 +528,56 @@
     <string name="scan_refining">Карточку уже можно править. Уточняю данные по фото…</string>
     <string name="scan_origin_hint">На упаковке упоминается %1$s. Подтвердите место производства только после проверки.</string>
     <string name="scan_origin_accept">Подтвердить регион</string>
+    <string name="stock_wanted">Хочу попробовать</string>
+    <string name="stock_available">В наличии</string>
+    <string name="stock_finished">Закончился</string>
+    <string name="stock_title">Запас и цена</string>
+    <string name="stock_set">Указать статус и запас</string>
+    <string name="stock_edit">Изменить запас и цену</string>
+    <string name="stock_left">Осталось %1$s г</string>
+    <string name="stock_pack">Упаковка %1$s г</string>
+    <string name="stock_paid">Уплачено %1$s ₽</string>
+    <string name="stock_unit">%1$s ₽ за 100 г</string>
+    <string name="stock_initial">Масса упаковки, г</string>
+    <string name="stock_remaining">Остаток, г</string>
+    <string name="stock_price">Цена упаковки, ₽</string>
+    <string name="stock_zero">Остаток будет равен нулю.</string>
+    <string name="stock_wanted_error">Для списка желаний оставьте остаток и цену пустыми. Масса должна быть больше нуля.</string>
+    <string name="stock_available_error">Проверьте цену и массу. Остаток должен быть больше нуля и не превышать массу упаковки.</string>
+    <string name="stock_invalid">Проверьте числа. Остаток не может превышать массу упаковки.</string>
+    <string name="journal_title">Дегустации · %1$d</string>
+    <string name="journal_empty">Запишите первое впечатление. При следующем заваривании его можно будет сравнить с новым.</string>
+    <string name="journal_add">Записать дегустацию</string>
+    <string name="journal_edit">Изменить дегустацию</string>
+    <string name="journal_more">Показать весь журнал</string>
+    <string name="journal_less">Свернуть журнал</string>
+    <string name="journal_delete">Удалить дегустацию?</string>
+    <string name="journal_delete_hint">Остальные записи и общая заметка о чае сохранятся.</string>
+    <string name="journal_delete_action">Удалить запись</string>
+    <string name="journal_rating">Ваша оценка от 1 до 5</string>
+    <string name="journal_brewing">Как заваривали</string>
+    <string name="journal_note">Впечатления</string>
+    <string name="journal_failed">Не удалось сохранить. Попробуйте ещё раз.</string>
+    <string name="stats_action">Сводка</string>
+    <string name="stats_heading">Моя коллекция</string>
+    <string name="stats_samples">Чаёв в коллекции · %1$d</string>
+    <string name="stats_unknown">Без статуса</string>
+    <string name="stats_tastings">Дегустаций · %1$d\nЧаёв с оценкой · %2$d</string>
+    <string name="stats_paid">Потрачено · %1$s ₽\nС ценой · %2$d из %3$d</string>
+    <string name="stats_balance">По указанным остаткам · %1$s г</string>
+    <string name="stats_tastes">Вкусовые предпочтения</string>
+    <string name="stats_info">Чаёв со средней оценкой от 4 из 5 — %1$d. Учитываем ноты от 3 баллов, по одному разу на чай.</string>
+    <string name="stats_empty">Заполните вкус чая и оцените его при дегустации. Здесь появятся общие ноты чаёв со средней оценкой от 4 из 5.</string>
+    <string name="filter_action">Фильтры</string>
+    <string name="filter_active">Фильтры · %1$d</string>
+    <string name="filter_heading">Статус и вкус</string>
+    <string name="filter_axis">Интенсивность</string>
+    <string name="filter_info">Выберите ноты и настройте диапазоны. Чай должен иметь оценку по каждой выбранной ноте.</string>
+    <string name="filter_range">%1$s · %2$d–%3$d</string>
+    <string name="filter_apply">Применить</string>
+    <string name="filter_clear">Сбросить</string>
+    <string name="stats_close">Закрыть</string>
+    <string name="stock_status">Статус</string>
+    <string name="stock_amount">%1$s г</string>
+    <string name="journal_short">%1$d из 5</string>
 </resources>

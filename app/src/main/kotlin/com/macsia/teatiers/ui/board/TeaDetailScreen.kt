@@ -169,6 +169,9 @@ fun TeaDetailScreen(
                     tea = state.tea,
                     referenceFlavors = referenceFlavors,
                     referenceImages = referenceImages,
+                    journal = {
+                        TeaJournal(state.tea, viewModel::saveStock, viewModel::saveTasting, viewModel::removeTasting)
+                    },
                     onUseReference = viewModel::useReferenceAsMyRating,
                     onRetryEnrichment = viewModel::retryEnrichment,
                     modifier = Modifier
@@ -223,6 +226,7 @@ private fun TeaDetailBody(
     tea: Tea,
     referenceFlavors: List<FlavorScore>,
     referenceImages: List<CatalogImage>,
+    journal: @Composable () -> Unit,
     onUseReference: () -> Unit,
     onRetryEnrichment: () -> Unit,
     modifier: Modifier = Modifier,
@@ -318,6 +322,8 @@ private fun TeaDetailBody(
                 }
             }
         }
+
+        journal()
 
         // "Catalog reference vs my rating" (#23). Show the user's own profile and, for a
         // catalog-linked tea, the reference profile beside it. With no personal rating yet, offer

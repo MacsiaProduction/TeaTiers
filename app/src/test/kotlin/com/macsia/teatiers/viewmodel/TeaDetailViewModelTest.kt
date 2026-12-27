@@ -63,7 +63,7 @@ class TeaDetailViewModelTest {
 
     @Test
     fun `reference flavors are fetched for a catalog-linked tea`() = runTest {
-        coEvery { repository.tea("t1") } returns tea(catalogTeaId = 5)
+        every { repository.observeTea("t1") } returns MutableStateFlow(tea(catalogTeaId = 5))
         coEvery { catalog.detail(5) } returns referenceDetail(FlavorScore(FlavorDimension.GRASSY, 4))
         val vm = TeaDetailViewModel(repository, catalog, enrichmentManager)
         vm.bind("t1")
@@ -76,7 +76,7 @@ class TeaDetailViewModelTest {
 
     @Test
     fun `no catalog lookup for an unlinked tea`() = runTest {
-        coEvery { repository.tea("t1") } returns tea(catalogTeaId = null)
+        every { repository.observeTea("t1") } returns MutableStateFlow(tea(catalogTeaId = null))
         val vm = TeaDetailViewModel(repository, catalog, enrichmentManager)
         vm.bind("t1")
 
@@ -89,7 +89,7 @@ class TeaDetailViewModelTest {
 
     @Test
     fun `uiState resolves to Loaded for an existing tea`() = runTest {
-        coEvery { repository.tea("t1") } returns tea(catalogTeaId = null)
+        every { repository.observeTea("t1") } returns MutableStateFlow(tea(catalogTeaId = null))
         val vm = TeaDetailViewModel(repository, catalog, enrichmentManager)
         vm.bind("t1")
 
@@ -103,7 +103,7 @@ class TeaDetailViewModelTest {
 
     @Test
     fun `uiState resolves to NotFound when the tea is missing`() = runTest {
-        coEvery { repository.tea("gone") } returns null
+        every { repository.observeTea("gone") } returns MutableStateFlow(null)
         val vm = TeaDetailViewModel(repository, catalog, enrichmentManager)
         vm.bind("gone")
 
@@ -116,7 +116,7 @@ class TeaDetailViewModelTest {
     @Test
     fun `useReferenceAsMyRating copies the reference profile into the user tea via a flavor-only write`() = runTest {
         val reference = listOf(FlavorScore(FlavorDimension.GRASSY, 4), FlavorScore(FlavorDimension.UMAMI, 3))
-        coEvery { repository.tea("t1") } returns tea(catalogTeaId = 5)
+        every { repository.observeTea("t1") } returns MutableStateFlow(tea(catalogTeaId = 5))
         coEvery { catalog.detail(5) } returns referenceDetail(*reference.toTypedArray())
         coEvery { repository.updateFlavor(any(), any()) } just Runs
         val vm = TeaDetailViewModel(repository, catalog, enrichmentManager)
@@ -135,7 +135,7 @@ class TeaDetailViewModelTest {
 
     @Test
     fun `retryEnrichment re-dispatches the bound tea when it is not already in flight (UX3-P1-4)`() = runTest {
-        coEvery { repository.tea("t1") } returns tea(catalogTeaId = null)
+        every { repository.observeTea("t1") } returns MutableStateFlow(tea(catalogTeaId = null))
         every { enrichmentManager.isInFlight("t1") } returns false
         val vm = TeaDetailViewModel(repository, catalog, enrichmentManager)
         vm.bind("t1")
@@ -148,7 +148,7 @@ class TeaDetailViewModelTest {
 
     @Test
     fun `addToBoard places the shown tea on the chosen board (UX3-P1-1)`() = runTest {
-        coEvery { repository.tea("t1") } returns tea(catalogTeaId = null)
+        every { repository.observeTea("t1") } returns MutableStateFlow(tea(catalogTeaId = null))
         coEvery { repository.placeExistingTeaOnBoard("b", "t1") } returns true
         val vm = TeaDetailViewModel(repository, catalog, enrichmentManager)
         vm.bind("t1")
@@ -162,7 +162,7 @@ class TeaDetailViewModelTest {
 
     @Test
     fun `retryEnrichment skips a redundant tap while a resolve is already in flight`() = runTest {
-        coEvery { repository.tea("t1") } returns tea(catalogTeaId = null)
+        every { repository.observeTea("t1") } returns MutableStateFlow(tea(catalogTeaId = null))
         every { enrichmentManager.isInFlight("t1") } returns true
         val vm = TeaDetailViewModel(repository, catalog, enrichmentManager)
         vm.bind("t1")

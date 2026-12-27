@@ -5,6 +5,8 @@ import com.macsia.teatiers.data.db.toSeedEntities
 import com.macsia.teatiers.data.sample.SampleBoardProvider
 import com.macsia.teatiers.domain.model.Board
 import com.macsia.teatiers.domain.model.Placement
+import com.macsia.teatiers.domain.model.Inventory
+import com.macsia.teatiers.domain.model.Tasting
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaType
 import com.macsia.teatiers.domain.model.Tier
@@ -51,6 +53,27 @@ class PhotoRepositoryTest {
         val seed = listOf(seedBoard).toSeedEntities()
         dao.seed(seed.boards, seed.tiers, seed.catalogRefs, seed.teas, seed.placements, seed.flavors, seed.purchases, seed.photos)
         return TeaBoardRepository(dao, photoStore, backgroundScope, SampleBoardProvider(), FakeOnboardingState(seeded = true))
+    }
+
+    @Test
+    fun `tastings and stock survive edit and delete undo`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repo()
+        val stock = Inventory(initialMg = 120000, paidKopecks = 60000)
+        val a = Tasting("a", 111, 4, "90 °C", "Первый")
+        val b = a.copy(id = "b", tastedAt = 222, rating = 5)
+        repository.updateStock("green", stock)
+        repository.recordTasting("green", a, false)
+        repository.recordTasting("green", b, false)
+        repository.recordTasting("green", a.copy(note = "Ваниль"), true)
+        val removed = requireNotNull(repository.deleteTea("green"))
+        repository.restoreTea(removed)
+        advanceUntilIdle()
+        val read = requireNotNull(repository.tea("green"))
+        assertEquals(stock, read.inventory)
+        assertEquals(listOf(b, a.copy(note = "Ваниль")), read.tastings)
+        repository.removeTasting("green", "b")
+        advanceUntilIdle()
+        assertEquals("a", repository.tea("green")?.tastings?.single()?.id)
     }
 
     private fun fakeUri(value: String): Uri = mockk<Uri>().also {
