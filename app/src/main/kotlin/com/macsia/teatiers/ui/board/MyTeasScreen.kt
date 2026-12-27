@@ -2,11 +2,10 @@ package com.macsia.teatiers.ui.board
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
@@ -37,6 +38,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,12 +61,14 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.macsia.teatiers.R
+import com.macsia.teatiers.domain.model.Tea
+import com.macsia.teatiers.domain.model.TeaType
 import com.macsia.teatiers.ui.components.EnrichmentStatus
 import com.macsia.teatiers.ui.components.LiquorSwatch
 import com.macsia.teatiers.ui.components.TooltipIconButton
 import com.macsia.teatiers.ui.components.TypeChip
-import com.macsia.teatiers.viewmodel.MyTeaItem
 import com.macsia.teatiers.viewmodel.MyTeasSortOption
+import com.macsia.teatiers.viewmodel.MyTeasUiState
 import com.macsia.teatiers.viewmodel.MyTeasViewModel
 
 private val ThumbSize = 44.dp
@@ -128,85 +132,114 @@ fun MyTeasScreen(
             )
         },
     ) { innerPadding ->
-        val focusManager = LocalFocusManager.current
-        Column(Modifier.fillMaxSize().padding(innerPadding)) {
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = viewModel::setQuery,
-                label = { Text(stringResource(R.string.my_teas_search_hint)) },
-                singleLine = true,
-                // Search is live; the IME action just collapses the keyboard off the list (audit).
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.setQuery("") }) {
-                            Icon(
-                                Icons.Filled.Clear,
-                                contentDescription = stringResource(R.string.a11y_search_clear),
-                            )
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            )
+        CollectionList(
+            state = state, onQuery = viewModel::setQuery, onAll = viewModel::clearTypeFilter,
+            onType = viewModel::toggleType, onUnplaced = viewModel::toggleUnplaced, onOpenTea = onOpenTea,
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
+        )
+    }
+}
 
-            if (state.availableTypes.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilterChip(
-                        selected = state.typeFilter == null,
-                        onClick = { viewModel.clearTypeFilter() },
-                        label = { Text(stringResource(R.string.my_teas_filter_all)) },
+@Composable
+internal fun TeaSearchField(query: String, onQuery: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
+    val focusManager = LocalFocusManager.current
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQuery,
+        label = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        singleLine = true,
+        // Search is live; the IME action just collapses the keyboard off the list (audit).
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQuery("") }) {
+                    Icon(
+                        Icons.Filled.Clear,
+                        contentDescription = stringResource(R.string.a11y_search_clear),
                     )
-                    state.availableTypes.forEach { type ->
-                        FilterChip(
-                            selected = state.typeFilter == type,
-                            onClick = { viewModel.toggleType(type) },
-                            label = { Text(stringResource(type.labelRes)) },
-                        )
-                    }
                 }
             }
+        },
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+}
 
-            when {
-                // UX3-P2-3: spinner until Room's first read lands, so a cold start doesn't flash the
-                // "no teas yet" empty state (which is indistinguishable from a real empty collection).
-                state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+@Composable
+internal fun CollectionList(
+    state: MyTeasUiState,
+    onQuery: (String) -> Unit,
+    onAll: () -> Unit,
+    onType: (TeaType) -> Unit,
+    onUnplaced: () -> Unit,
+    onOpenTea: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier) {
+        TeaSearchField(state.query, onQuery, stringResource(R.string.my_teas_search_hint))
+        if (!state.collectionEmpty) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CountChip(R.string.my_teas_filter_all, state.totalCount, state.typeFilter == null && !state.unplacedOnly, onAll)
+                state.unplacedCount?.let {
+                    CountChip(R.string.my_teas_no_board, it, state.unplacedOnly, onUnplaced)
                 }
-                state.collectionEmpty -> EmptyMyTeas(
-                    title = stringResource(R.string.my_teas_empty_title),
-                    hint = stringResource(R.string.my_teas_empty_hint),
-                )
-                state.items.isEmpty() -> EmptyMyTeas(
-                    title = stringResource(R.string.my_teas_none_found),
-                    hint = stringResource(R.string.my_teas_none_found_hint),
-                )
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(state.items, key = { it.tea.id }) { item ->
-                        MyTeaRow(
-                            item = item,
-                            onClick = { onOpenTea(item.tea.id) },
-                            modifier = Modifier.animateItem(),
-                        )
-                    }
+                state.typeCounts.forEach { (type, count) ->
+                    CountChip(type.labelRes, count, state.typeFilter == type) { onType(type) }
+                }
+            }
+        }
+
+        when {
+            // UX3-P2-3: spinner until Room's first read lands, so a cold start doesn't flash the
+            // "no teas yet" empty state (which is indistinguishable from a real empty collection).
+            state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            state.collectionEmpty -> EmptyMyTeas(
+                title = stringResource(R.string.my_teas_empty_title),
+                hint = stringResource(R.string.my_teas_empty_hint),
+            )
+            state.items.isEmpty() -> EmptyMyTeas(
+                title = stringResource(R.string.my_teas_none_found),
+                hint = null,
+                reset = { onAll(); onQuery("") },
+            )
+            else -> LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(state.items, key = { it.tea.id }) { item ->
+                    MyTeaRow(
+                        tea = item.tea,
+                        boardText = if (item.boardCount > 0) {
+                            boardQuantity(R.plurals.my_tea_board_count, item.boardCount, item.boardCount)
+                        } else {
+                            stringResource(R.string.my_teas_no_board)
+                        },
+                        onClick = { onOpenTea(item.tea.id) },
+                        modifier = Modifier.animateItem(),
+                    )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun CountChip(label: Int, count: Int, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(stringResource(R.string.my_teas_count, stringResource(label), count)) },
+    )
 }
 
 /** One radio-style row in the sort dropdown (UX-F-2). */
@@ -220,13 +253,7 @@ private fun SortMenuItem(label: String, selected: Boolean, onClick: () -> Unit) 
 }
 
 @Composable
-private fun MyTeaRow(item: MyTeaItem, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val tea = item.tea
-    val boardText = if (item.boardCount > 0) {
-        boardQuantity(R.plurals.my_tea_board_count, item.boardCount, item.boardCount)
-    } else {
-        stringResource(R.string.my_teas_no_board)
-    }
+internal fun MyTeaRow(tea: Tea, boardText: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
@@ -255,9 +282,12 @@ private fun MyTeaRow(item: MyTeaItem, onClick: () -> Unit, modifier: Modifier = 
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
                     TypeChip(type = tea.type)
-                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = boardText,
                         style = MaterialTheme.typography.bodySmall,
@@ -274,7 +304,7 @@ private fun MyTeaRow(item: MyTeaItem, onClick: () -> Unit, modifier: Modifier = 
 }
 
 @Composable
-private fun TeaThumb(uri: String?, fallbackType: com.macsia.teatiers.domain.model.TeaType) {
+private fun TeaThumb(uri: String?, fallbackType: TeaType) {
     if (uri == null) {
         LiquorSwatch(type = fallbackType, size = ThumbSize)
     } else {
@@ -291,13 +321,14 @@ private fun TeaThumb(uri: String?, fallbackType: com.macsia.teatiers.domain.mode
 }
 
 @Composable
-private fun EmptyMyTeas(title: String, hint: String?) {
+private fun EmptyMyTeas(title: String, hint: String?, reset: (() -> Unit)? = null) {
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(text = title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        if (reset != null) TextButton(onClick = reset) { Text(stringResource(R.string.my_teas_reset)) }
         if (hint != null) {
             Spacer(Modifier.height(8.dp))
             Text(

@@ -49,14 +49,19 @@
     <string name="a11y_board_summary">Подборка %1$s, %2$s</string>
 
     <!-- My teas: cross-board collection view (decisions.md #27). -->
+    <string name="board_search">Поиск в подборке</string>
+    <string name="board_search_tier">Тир %1$s</string>
+    <string name="board_search_count">Найдено: %1$d</string>
+    <string name="board_search_empty">В этой подборке нет совпадений</string>
+    <string name="my_teas_count">%1$s · %2$d</string>
+    <string name="my_teas_reset">Сбросить поиск и фильтр</string>
     <string name="my_teas_title">Мои чаи</string>
-    <string name="my_teas_search_hint">Поиск по названию, заметкам и продавцу</string>
+    <string name="my_teas_search_hint">Найти чай</string>
     <string name="my_teas_empty_title">Здесь будут все ваши чаи</string>
     <string name="my_teas_empty_hint">Добавьте чай на любую подборку — он появится здесь.</string>
     <string name="my_teas_none_found">Ничего не найдено</string>
-    <string name="my_teas_none_found_hint">Измените запрос или сбросьте фильтр.</string>
     <string name="my_teas_filter_all">Все</string>
-    <string name="my_teas_no_board">Не в подборках</string>
+    <string name="my_teas_no_board">Без подборки</string>
     <!-- UX-F-2: sort order for the collection. -->
     <string name="a11y_my_teas_sort">Сортировка</string>
     <string name="my_teas_sort_name">По названию</string>
@@ -427,10 +432,10 @@
 
     <!-- How many boards a tea sits on, in the "my teas" list. %d — board count. -->
     <plurals name="my_tea_board_count">
-        <item quantity="one">на %d подборке</item>
-        <item quantity="few">на %d подборках</item>
-        <item quantity="many">на %d подборках</item>
-        <item quantity="other">на %d подборках</item>
+        <item quantity="one">В %d подборке</item>
+        <item quantity="few">В %d подборках</item>
+        <item quantity="many">В %d подборках</item>
+        <item quantity="other">В %d подборках</item>
     </plurals>
 
     <!-- Tea types. ru tea convention: 红茶 = «красный» (BLACK), 黑茶 = «чёрный» (DARK). -->

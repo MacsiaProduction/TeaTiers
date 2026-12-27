@@ -23,8 +23,10 @@ class MyTeasViewModel @Inject constructor(
     repository: TeaBoardRepository,
 ) : ViewModel() {
 
+    private data class Selection(val type: TeaType? = null, val unplaced: Boolean = false)
+
     private val query = MutableStateFlow("")
-    private val typeFilter = MutableStateFlow<TeaType?>(null)
+    private val filter = MutableStateFlow(Selection())
     private val sort = MutableStateFlow(MyTeasSortOption.NAME)
 
     fun setQuery(value: String) {
@@ -33,12 +35,16 @@ class MyTeasViewModel @Inject constructor(
 
     /** Tapping the active chip clears the filter; tapping another switches to it. */
     fun toggleType(type: TeaType) {
-        typeFilter.value = if (typeFilter.value == type) null else type
+        filter.value = if (filter.value.type == type) Selection() else Selection(type)
     }
 
-    /** The explicit "All" chip: drop any type filter. */
+    fun toggleUnplaced() {
+        filter.value = Selection(unplaced = !filter.value.unplaced)
+    }
+
+    /** The All chip clears both the type and the unplaced selection. */
     fun clearTypeFilter() {
-        typeFilter.value = null
+        filter.value = Selection()
     }
 
     /** Switches the ordering (UX-F-2). */
@@ -46,53 +52,39 @@ class MyTeasViewModel @Inject constructor(
         sort.value = option
     }
 
-    // UX2-P2-16: filtering runs a per-word Levenshtein pass per tea per field (MyTeasModels.filterMyTeas)
-    // on every keystroke today, unlike the catalog search box which is explicitly debounced. Debouncing
-    // the *filter input* only (not `query` itself, which stays immediate so the text field never lags)
-    // mirrors that same pattern: `filtered` recomputes only once typing settles, while `state` below
-    // still re-fires on every keystroke via the un-debounced `query` to keep the displayed text live.
+    // Debounce the expensive query match, but keep the input field responsive on each keystroke.
     @OptIn(FlowPreview::class)
-    private val filtered: StateFlow<FilteredTeas> = combine(
+    private val filtered = combine(
         repository.allTeas,
         repository.boards,
         query.debounce { q -> if (q.isEmpty()) 0L else CATALOG_SEARCH_DEBOUNCE_MS },
-        typeFilter,
+        filter,
         sort,
-    ) { teas, boards, q, type, sortOption ->
+    ) { teas, boards, q, selection, sortOption ->
         val counts = placementCounts(boards)
-        FilteredTeas(
-            typeFilter = type,
-            sort = sortOption,
-            items = filterMyTeas(teas, q, type, sortOption).map { MyTeaItem(it, counts[it.id] ?: 0) },
-            availableTypes = TeaType.entries.filter { candidate -> teas.any { it.type == candidate } },
-            collectionEmpty = teas.isEmpty(),
-            loading = false, // the combine only runs once allTeas has emitted, so the load is done
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FilteredTeas())
-
-    // `typeFilter`/`sort` come from `filtered` itself, not the raw MutableStateFlows a second time:
-    // two independent combine()s both reading the same upstream flows have no ordering guarantee
-    // between them, so `state` could otherwise emit a transient frame where the chip/sort already
-    // looks selected but `items` still reflects the previous selection (post-merge review). Reading
-    // them off `filtered`'s own already-consistent snapshot ties them to the same emission as `items`.
-    val state: StateFlow<MyTeasUiState> = combine(query, filtered) { q, f ->
+        val types = teas.mapTo(mutableSetOf()) { it.type }
+        val hasUnplaced = teas.any { it.id !in counts }
+        val matches = filterMyTeas(teas, q, null, sortOption)
+        val byType = matches.groupingBy { it.type }.eachCount()
         MyTeasUiState(
-            query = q,
-            typeFilter = f.typeFilter,
-            sort = f.sort,
-            items = f.items,
-            availableTypes = f.availableTypes,
-            collectionEmpty = f.collectionEmpty,
-            loading = f.loading,
+            typeFilter = selection.type,
+            unplacedOnly = selection.unplaced,
+            sort = sortOption,
+            items = matches.filter {
+                (!selection.unplaced || it.id !in counts) && (selection.type == null || it.type == selection.type)
+            }.map { MyTeaItem(it, counts[it.id] ?: 0) },
+            typeCounts = TeaType.entries.filter { candidate ->
+                candidate == selection.type || candidate in types
+            }.associateWith { byType[it] ?: 0 },
+            unplacedCount = if (hasUnplaced || selection.unplaced) matches.count { it.id !in counts } else null,
+            totalCount = matches.size,
+            collectionEmpty = teas.isEmpty(),
+            loading = false,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MyTeasUiState())
+    }
 
-    private data class FilteredTeas(
-        val typeFilter: TeaType? = null,
-        val sort: MyTeasSortOption = MyTeasSortOption.NAME,
-        val items: List<MyTeaItem> = emptyList(),
-        val availableTypes: List<TeaType> = emptyList(),
-        val collectionEmpty: Boolean = true,
-        val loading: Boolean = true,
-    )
+    // Emit selection and rows from the same snapshot to avoid mixing different filter states.
+    val state: StateFlow<MyTeasUiState> = combine(query, filtered) { q, f ->
+        f.copy(query = q)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MyTeasUiState())
 }

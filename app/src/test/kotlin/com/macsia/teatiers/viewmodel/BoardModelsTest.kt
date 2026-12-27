@@ -10,6 +10,20 @@ import org.junit.jupiter.api.Test
 
 class BoardModelsTest {
 
+    @Test
+    fun `board search preserves ranking and matches notes and both Chinese scripts`() {
+        val first = Placement("first", Tea(id = "a", nameZh = "滇紅茶", pinyin = "diān hóng chá", type = TeaType.BLACK))
+        val second = Placement("second", Tea(id = "b", nameRu = "Второй", notes = "Лес и мёд", type = TeaType.OOLONG))
+        val board = BoardUiState("A", listOf(TierWithPlacements(Tier("s", "S", 0), listOf(first))), listOf(second))
+        val before = board.toShareText("unranked")
+        assertEquals(listOf(first, second), board.search("  ").map { it.placement })
+        assertEquals("S", board.search("滇红茶").single().tier?.label)
+        assertEquals(first, board.search("dianhong").single().placement)
+        assertEquals(BoardSearchHit(second, null), board.search("МЁД").single())
+        assertEquals(emptyList<BoardSearchHit>(), board.search("unrelated"))
+        assertEquals(before, board.toShareText("unranked"))
+    }
+
     private fun place(boardId: String, id: String, type: TeaType): Placement =
         Placement(placementId = "$boardId-$id", tea = Tea(id = id, nameRu = id, type = type))
 

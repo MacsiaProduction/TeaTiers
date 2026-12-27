@@ -22,6 +22,6 @@ class BoardQuantityTest {
             assertEquals(expected, label)
             assertEquals("Подборка Улун, $expected", context.getString(R.string.a11y_board_summary, "Улун", label))
         }
-        assertEquals("на 21 подборке", resources.getQuantityString(R.plurals.my_tea_board_count, 21, 21))
+        assertEquals("В 21 подборке", resources.getQuantityString(R.plurals.my_tea_board_count, 21, 21))
     }
 }

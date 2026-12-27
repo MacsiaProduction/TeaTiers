@@ -1,6 +1,8 @@
 package com.macsia.teatiers.viewmodel
 
 import com.macsia.teatiers.data.repository.TeaBoardRepository
+import com.macsia.teatiers.domain.model.Board
+import com.macsia.teatiers.domain.model.Placement
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaType
 import io.mockk.every
@@ -32,6 +34,36 @@ class MyTeasViewModelTest {
     private val repository = mockk<TeaBoardRepository>()
 
     private fun tea(id: String, name: String) = Tea(id = id, nameRu = name, type = TeaType.GREEN)
+
+    @Test
+    fun `collection counts samples once and filters unplaced teas independently of ranking`() = runTest {
+        val tea = tea("t1", "Лунцзин")
+        val boards = MutableStateFlow(listOf("one", "two").map {
+            Board(it, it, emptyList(), emptyMap(), listOf(Placement(it, tea)))
+        })
+        every { repository.boards } returns boards
+        val vm = MyTeasViewModel(repository)
+        vm.state.onEach {}.launchIn(backgroundScope)
+        advanceUntilIdle()
+        assertEquals(2, vm.state.value.totalCount)
+        assertEquals(2, vm.state.value.typeCounts[TeaType.GREEN])
+        assertEquals(1, vm.state.value.unplacedCount)
+        assertEquals(2, vm.state.value.items.single { it.tea.id == "t1" }.boardCount)
+        vm.toggleUnplaced()
+        advanceUntilIdle()
+        assertEquals(listOf("t2"), vm.state.value.items.map { it.tea.id })
+        vm.setQuery("лунцзин")
+        advanceTimeBy(CATALOG_SEARCH_DEBOUNCE_MS + 1)
+        assertEquals(1, vm.state.value.totalCount)
+        assertEquals(0, vm.state.value.unplacedCount)
+        assertTrue(vm.state.value.items.isEmpty())
+        boards.value = emptyList()
+        advanceUntilIdle()
+        assertEquals("t1", vm.state.value.items.single().tea.id)
+        vm.toggleType(TeaType.GREEN)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.unplacedOnly)
+    }
 
     @BeforeEach
     fun setUp() {

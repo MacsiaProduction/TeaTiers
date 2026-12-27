@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -50,12 +52,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -76,13 +82,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.macsia.teatiers.R
-import com.macsia.teatiers.domain.model.isRetryable
 import com.macsia.teatiers.domain.model.Placement
 import com.macsia.teatiers.domain.model.Tea
+import com.macsia.teatiers.domain.model.isRetryable
 import com.macsia.teatiers.ui.components.FlavorRadar
 import com.macsia.teatiers.ui.components.FlavorStrip
 import com.macsia.teatiers.ui.components.LiquorSwatch
@@ -91,12 +99,18 @@ import com.macsia.teatiers.ui.components.TypeChip
 import com.macsia.teatiers.ui.theme.TeaTheme
 import com.macsia.teatiers.ui.theme.pickOnColorArgb
 import com.macsia.teatiers.viewmodel.BoardScreenState
+import com.macsia.teatiers.viewmodel.BoardSearchHit
 import com.macsia.teatiers.viewmodel.BoardUiState
 import com.macsia.teatiers.viewmodel.BoardViewModel
+import com.macsia.teatiers.viewmodel.CATALOG_SEARCH_DEBOUNCE_MS
 import com.macsia.teatiers.viewmodel.CollectUiEvents
 import com.macsia.teatiers.viewmodel.TierWithPlacements
+import com.macsia.teatiers.viewmodel.search
 import com.macsia.teatiers.viewmodel.toShareText
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private val ScreenInset = 16.dp
 
@@ -160,6 +174,10 @@ private fun BoardContent(
     onRetryEnrichment: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var searching by rememberSaveable { mutableStateOf(false) }
+    if (searching && state != null) {
+        BoardSearchDialog(state, onOpenTea, onClose = { searching = false })
+    }
     val ramp = TeaTheme.colors.tierRamp
     val featured = state?.tiers
         ?.firstOrNull { it.placements.isNotEmpty() }
@@ -203,6 +221,11 @@ private fun BoardContent(
                     actions = {
                         if (state != null) {
                             val context = LocalContext.current
+                            if (state.unranked.isNotEmpty() || state.tiers.any { it.placements.isNotEmpty() }) {
+                                IconButton(onClick = { searching = true }) {
+                                    Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.board_search))
+                                }
+                            }
                             val shareChooserTitle = stringResource(R.string.board_share_chooser)
                             IconButton(onClick = {
                                 val send = Intent(Intent.ACTION_SEND).apply {
@@ -819,5 +842,69 @@ private fun DraggableTeaCard(
                 }
             },
         )
+    }
+}
+
+@Composable
+internal fun BoardSearchDialog(board: BoardUiState, onOpenTea: (String) -> Unit, onClose: () -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val matches by produceState<List<BoardSearchHit>?>(null, board, query) {
+        value = null
+        if (query.isNotBlank()) delay(CATALOG_SEARCH_DEBOUNCE_MS)
+        value = withContext(Dispatchers.Default) { board.search(query) }
+    }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        BoardSearchContent(query, { query = it }, matches, onOpenTea, onClose)
+    }
+}
+
+@Composable
+internal fun BoardSearchContent(
+    query: String,
+    onQuery: (String) -> Unit,
+    results: List<BoardSearchHit>?,
+    onOpenTea: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(modifier = Modifier.fillMaxSize()) {
+        Column {
+            val focus = remember { FocusRequester() }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
+                }
+                TeaSearchField(query, onQuery, stringResource(R.string.my_teas_search_hint), Modifier.focusRequester(focus))
+            }
+            var requestedFocus by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(focus) {
+                if (!requestedFocus) {
+                    focus.requestFocus()
+                    requestedFocus = true
+                }
+            }
+            if (results == null) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                return@Column
+            }
+            Text(
+                text = if (results.isEmpty()) stringResource(R.string.board_search_empty)
+                    else stringResource(R.string.board_search_count, results.size),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(horizontal = ScreenInset, vertical = 8.dp),
+            )
+            LazyColumn(
+                contentPadding = PaddingValues(ScreenInset),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(results, key = { it.placement.placementId }) { hit ->
+                    MyTeaRow(
+                        tea = hit.placement.tea,
+                        boardText = hit.tier?.let { stringResource(R.string.board_search_tier, it.label) }
+                            ?: stringResource(R.string.board_unranked),
+                        onClick = { onOpenTea(hit.placement.tea.id) },
+                    )
+                }
+            }
+        }
     }
 }

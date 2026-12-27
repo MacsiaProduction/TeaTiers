@@ -72,3 +72,19 @@ fun Board.toSummary(): BoardSummary {
         signatureTypes = allPlacements.map { it.tea.type }.distinct().take(4),
     )
 }
+
+data class BoardSearchHit(val placement: Placement, val tier: Tier?)
+
+/** Preserve tier order. Search hits must never become indices for drag or reorder operations. */
+fun BoardUiState.search(query: String): List<BoardSearchHit> {
+    val needle = query.trim().lowercase()
+    return buildList {
+        fun collect(group: List<Placement>, tier: Tier?) {
+            group.forEach {
+                if (needle.isEmpty() || it.tea.matchesQuery(needle)) add(BoardSearchHit(it, tier))
+            }
+        }
+        tiers.forEach { collect(it.placements, it.tier) }
+        collect(unranked, null)
+    }
+}

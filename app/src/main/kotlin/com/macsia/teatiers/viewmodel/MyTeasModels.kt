@@ -26,8 +26,10 @@ data class MyTeasUiState(
     val typeFilter: TeaType? = null,
     val sort: MyTeasSortOption = MyTeasSortOption.NAME,
     val items: List<MyTeaItem> = emptyList(),
-    /** Types present in the whole collection (drives the filter chips); independent of the query. */
-    val availableTypes: List<TeaType> = emptyList(),
+    val typeCounts: Map<TeaType, Int> = emptyMap(),
+    val unplacedCount: Int? = null,
+    val unplacedOnly: Boolean = false,
+    val totalCount: Int = 0,
     /** Whether the user has any teas at all — distinguishes "empty collection" from "no matches". */
     val collectionEmpty: Boolean = true,
     /** True until Room's first emission (UX3-P2-3) so the screen shows a spinner instead of flashing
@@ -96,7 +98,7 @@ private fun String.pinyinKey(): String = java.text.Normalizer
     .normalize(lowercase(), java.text.Normalizer.Form.NFD)
     .replace(ToneMarks, "").replace(PinyinSeparators, "")
 
-private fun Tea.matchesQuery(needle: String): Boolean {
+internal fun Tea.matchesQuery(needle: String): Boolean {
     val fields = listOfNotNull(nameRu, nameEn, nameZh, pinyin, vendor, origin, product, batch, grade)
     val category = when (type) {
         TeaType.GREEN -> "зелёный зеленый green 绿茶"
