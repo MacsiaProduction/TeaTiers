@@ -13,6 +13,7 @@ import com.macsia.teatiers.data.db.PurchaseLocationEntity
 import com.macsia.teatiers.data.db.TastingEntity
 import com.macsia.teatiers.data.db.entity
 import com.macsia.teatiers.domain.model.Inventory
+import com.macsia.teatiers.domain.model.StockUse
 import com.macsia.teatiers.domain.model.Tasting
 import com.macsia.teatiers.data.db.TeaDao
 import com.macsia.teatiers.data.db.TeaMatchKeyRow
@@ -478,9 +479,15 @@ class TeaBoardRepository @Inject constructor(
         check(dao.updateStock(id, stock.status?.name, stock.initialMg, stock.remainingMg, stock.paidKopecks) == 1)
     }
 
-    suspend fun recordTasting(id: String, entry: Tasting, editing: Boolean) {
-        if (editing) check(dao.editTasting(id, entry.id, entry.rating, entry.brewing, entry.note) == 1)
-        else dao.insertTastings(listOf(entry.entity(id)))
+    suspend fun recordTasting(id: String, entry: Tasting, editing: Boolean, use: StockUse? = null) {
+        when {
+            editing -> {
+                require(use == null)
+                check(dao.editTasting(id, entry.id, entry.rating, entry.brewing, entry.note) == 1)
+            }
+            use != null -> dao.recordWithStock(entry.entity(id), use)
+            else -> dao.insertTastings(listOf(entry.entity(id)))
+        }
     }
 
     suspend fun removeTasting(id: String, entryId: String) {

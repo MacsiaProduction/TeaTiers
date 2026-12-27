@@ -82,8 +82,8 @@ class CollectionSearchTest {
                             0 -> StockEditor(stock, { step.value = 1 }) {
                                 if (it.status == TeaStatus.FINISHED && it.remainingMg == 0L && it.per100g == 66667L) saved.countDown()
                             }
-                            1 -> TastingEditor(null, { step.value = 2 }, {}) {
-                                if (it.rating == 4 && it.tastedAt > 0) saved.countDown()
+                            1 -> TastingEditor(null, { step.value = 2 }, {}, stock.remainingMg, "90 °C") { entry, use ->
+                                if (entry.rating == 4 && entry.tastedAt > 0 && entry.brewing == "90 °C" && use == null) saved.countDown()
                             }
                             2 -> CollectionFilters(TeaFilters(), { step.value = 3 }) {
                                 if (it.ranges[FlavorDimension.SWEETNESS] == 3..5) saved.countDown()
@@ -97,6 +97,9 @@ class CollectionSearchTest {
             click(context.getString(R.string.action_save))
             awaitNode("rating") { it.text?.contains(context.getString(R.string.journal_rating)) == true }
             click("4")
+            click(context.getString(R.string.action_cancel))
+            click(context.getString(R.string.discard_changes_keep))
+            click(context.getString(R.string.journal_repeat))
             click(context.getString(R.string.action_save))
             click(context.getString(R.string.flavor_sweetness))
             click(context.getString(R.string.filter_apply))

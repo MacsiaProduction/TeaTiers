@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.macsia.teatiers.domain.model.StockUse
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -355,6 +356,13 @@ abstract class TeaDao {
 
     @Insert
     abstract suspend fun insertTastings(entries: List<TastingEntity>)
+
+    @Transaction
+    open suspend fun recordWithStock(entry: TastingEntity, use: StockUse) {
+        val stock = use.applyTo(checkNotNull(loadTeaRow(entry.teaId)).inventory())
+        check(updateStock(entry.teaId, stock.status?.name, stock.initialMg, stock.remainingMg, stock.paidKopecks) == 1)
+        insertTastings(listOf(entry))
+    }
 
     /** Capture the delete/undo payload in the same transaction as the cascade. */
     @Transaction

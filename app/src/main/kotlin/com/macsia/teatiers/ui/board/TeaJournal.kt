@@ -13,6 +13,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.macsia.teatiers.R
 import com.macsia.teatiers.domain.model.Inventory
+import com.macsia.teatiers.domain.model.StockUse
+import com.macsia.teatiers.domain.model.latestRecipe
 import com.macsia.teatiers.domain.model.Tasting
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaStatus
@@ -28,7 +30,7 @@ import kotlinx.coroutines.launch
 internal fun TeaJournal(
     tea: Tea,
     saveStock: suspend (String, Inventory) -> Unit,
-    saveTasting: suspend (String, Tasting, Boolean) -> Unit,
+    saveTasting: suspend (String, Tasting, Boolean, StockUse?) -> Unit,
     removeTasting: suspend (String, String) -> Unit,
 ) {
     var stockOpen by rememberSaveable(tea.id) { mutableStateOf(false) }
@@ -70,8 +72,9 @@ internal fun TeaJournal(
     editing?.let { id ->
         val entry = tea.tastings.find { it.id == id }
         if (id.isEmpty() || entry != null) key(id) {
-            TastingEditor(entry, { editing = null }, { removeTasting(tea.id, id) }) {
-                saveTasting(tea.id, it, entry != null)
+            TastingEditor(entry, { editing = null }, { removeTasting(tea.id, id) },
+                stock.remainingMg, tea.latestRecipe()) { tasting, use ->
+                saveTasting(tea.id, tasting, entry != null, use)
             }
         }
     }
@@ -104,7 +107,9 @@ internal fun StockEditor(stock: Inventory, close: () -> Unit, save: suspend (Inv
         Inventory(status, parseUnits(initial, 3), if (status == TeaStatus.FINISHED) 0L else parseUnits(left, 3),
             parseUnits(paid, 2))
     }.getOrNull()
-    JournalDialog(R.string.stock_title, value != null, close, { save(requireNotNull(value)) }) {
+    val changed = status != stock.status || initial != stock.initialMg?.units(3).orEmpty() ||
+        left != stock.remainingMg?.units(3).orEmpty() || paid != stock.paidKopecks?.units(2).orEmpty()
+    JournalDialog(R.string.stock_title, value != null, close, { save(requireNotNull(value)) }, dirty = changed) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             TeaStatus.entries.forEach { option ->
                 FilterChip(selected = status == option, onClick = {
@@ -114,8 +119,15 @@ internal fun StockEditor(stock: Inventory, close: () -> Unit, save: suspend (Inv
             }
         }
         AmountField(initial, R.string.stock_initial) { initial = it }
-        if (status != TeaStatus.FINISHED) AmountField(left, R.string.stock_remaining) { left = it }
-        else Text(stringResource(R.string.stock_zero))
+        if (status != TeaStatus.FINISHED) {
+            AmountField(left, R.string.stock_remaining) { left = it }
+            val pack = runCatching { parseUnits(initial, 3) }.getOrNull()
+            if (left.isBlank() && pack != null && pack > 0 && status != TeaStatus.WANTED) {
+                TextButton(onClick = { left = initial; status = TeaStatus.AVAILABLE }) {
+                    Text(stringResource(R.string.stock_full, pack.units(3)))
+                }
+            }
+        } else Text(stringResource(R.string.stock_zero))
         AmountField(paid, R.string.stock_price) { paid = it }
         if (value == null) {
             Text(stringResource(when (status) {
@@ -136,7 +148,20 @@ private fun AmountField(text: String, label: Int, update: (String) -> Unit) {
 }
 
 @Composable
-internal fun TastingEditor(entry: Tasting?, close: () -> Unit, remove: suspend () -> Unit, save: suspend (Tasting) -> Unit) {
+internal fun TastingEditor(
+    entry: Tasting?,
+    close: () -> Unit,
+    remove: suspend () -> Unit,
+    remainingMg: Long? = null,
+    previousRecipe: String? = null,
+    save: suspend (Tasting, StockUse?) -> Unit,
+) {
+    var used by rememberSaveable { mutableStateOf("") }
+    val balance = remainingMg?.takeIf { entry == null && it > 0 }
+    val portion = runCatching {
+        parseUnits(used, 3)?.let { StockUse(requireNotNull(balance), it) }
+    }.getOrNull()
+    val invalidUse = used.isNotBlank() && portion == null
     var stars by rememberSaveable { mutableIntStateOf(entry?.rating ?: 0) }
     var brewing by rememberSaveable { mutableStateOf(entry?.brewing.orEmpty()) }
     var note by rememberSaveable { mutableStateOf(entry?.note.orEmpty()) }
@@ -147,10 +172,12 @@ internal fun TastingEditor(entry: Tasting?, close: () -> Unit, remove: suspend (
         }
         return
     }
-    JournalDialog(if (entry == null) R.string.journal_add else R.string.journal_edit, stars > 0, close, {
+    val dirty = stars != (entry?.rating ?: 0) || brewing != entry?.brewing.orEmpty() ||
+        note != entry?.note.orEmpty() || used.isNotBlank()
+    JournalDialog(if (entry == null) R.string.journal_add else R.string.journal_edit, stars > 0 && !invalidUse, close, {
         save(Tasting(entry?.id ?: UUID.randomUUID().toString(), entry?.tastedAt ?: System.currentTimeMillis(),
-            stars, brewing.trim(), note.trim()))
-    }) {
+            stars, brewing.trim(), note.trim()), portion)
+    }, dirty = dirty) {
         entry?.let { Text(date(it.tastedAt)) }
         Text(stringResource(R.string.journal_rating))
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -163,8 +190,22 @@ internal fun TastingEditor(entry: Tasting?, close: () -> Unit, remove: suspend (
         }
         OutlinedTextField(brewing, { if (it.length <= 400) brewing = it },
             label = { Text(stringResource(R.string.journal_brewing)) }, modifier = Modifier.fillMaxWidth())
+        if (entry == null && !previousRecipe.isNullOrBlank() && brewing.isEmpty()) {
+            TextButton(onClick = { brewing = previousRecipe }) { Text(stringResource(R.string.journal_repeat)) }
+        }
         OutlinedTextField(note, { if (it.length <= 4000) note = it }, minLines = 3, maxLines = 7,
             label = { Text(stringResource(R.string.journal_note)) }, modifier = Modifier.fillMaxWidth())
+        if (balance != null || invalidUse) {
+            AmountField(used, R.string.journal_used) { used = it }
+            val hint = when {
+                invalidUse -> stringResource(R.string.journal_bad_use, (balance ?: 0L).units(3))
+                portion == null -> stringResource(R.string.journal_available, (balance ?: 0L).units(3))
+                portion.afterMg == 0L -> stringResource(R.string.journal_finished)
+                else -> stringResource(R.string.journal_after, portion.afterMg.units(3))
+            }
+            Text(hint, style = MaterialTheme.typography.bodySmall,
+                color = if (invalidUse) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (entry != null) TextButton(onClick = { deleting = true }) {
             Text(stringResource(R.string.journal_delete_action), color = MaterialTheme.colorScheme.error)
         }
@@ -174,18 +215,26 @@ internal fun TastingEditor(entry: Tasting?, close: () -> Unit, remove: suspend (
 @Composable
 private fun JournalDialog(
     title: Int, valid: Boolean, close: () -> Unit, action: suspend () -> Unit,
-    confirm: Int = R.string.action_save, content: @Composable ColumnScope.() -> Unit,
+    confirm: Int = R.string.action_save, dirty: Boolean = false, content: @Composable ColumnScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    val dismiss: () -> Unit = { if (!busy) { if (dirty) confirmDiscard = true else close() } }
+    if (confirmDiscard) {
+        DiscardChangesDialog({ confirmDiscard = false }, close)
+        return
+    }
     AlertDialog(
-        onDismissRequest = { if (!busy) close() },
+        onDismissRequest = dismiss,
         title = { Text(stringResource(title)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column {
                 if (failed) Text(stringResource(R.string.journal_failed), color = MaterialTheme.colorScheme.error)
-                content()
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    content()
+                }
             }
         },
         confirmButton = {
@@ -207,6 +256,6 @@ private fun JournalDialog(
                 }
             }) { Text(stringResource(confirm)) }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = close) { Text(stringResource(R.string.action_cancel)) } },
+        dismissButton = { TextButton(enabled = !busy, onClick = dismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }

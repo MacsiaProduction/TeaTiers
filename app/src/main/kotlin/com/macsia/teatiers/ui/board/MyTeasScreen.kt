@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -41,7 +42,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.macsia.teatiers.R
+import com.macsia.teatiers.viewmodel.journalExcerpt
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaType
 import com.macsia.teatiers.ui.components.EnrichmentStatus
@@ -117,21 +121,20 @@ fun MyTeasScreen(
                         onClick = { sortMenuExpanded = true },
                     )
                     DropdownMenu(expanded = sortMenuExpanded, onDismissRequest = { sortMenuExpanded = false }) {
-                        SortMenuItem(
-                            label = stringResource(R.string.my_teas_sort_name),
-                            selected = state.sort == MyTeasSortOption.NAME,
-                            onClick = { viewModel.setSort(MyTeasSortOption.NAME); sortMenuExpanded = false },
-                        )
-                        SortMenuItem(
-                            label = stringResource(R.string.my_teas_sort_type),
-                            selected = state.sort == MyTeasSortOption.TYPE,
-                            onClick = { viewModel.setSort(MyTeasSortOption.TYPE); sortMenuExpanded = false },
-                        )
-                        SortMenuItem(
-                            label = stringResource(R.string.my_teas_sort_created),
-                            selected = state.sort == MyTeasSortOption.CREATED,
-                            onClick = { viewModel.setSort(MyTeasSortOption.CREATED); sortMenuExpanded = false },
-                        )
+                        for (option in MyTeasSortOption.entries) {
+                            val label = when (option) {
+                                MyTeasSortOption.NAME -> R.string.my_teas_sort_name
+                                MyTeasSortOption.TYPE -> R.string.my_teas_sort_type
+                                MyTeasSortOption.CREATED -> R.string.my_teas_sort_created
+                                MyTeasSortOption.RATING -> R.string.sort_rating
+                                MyTeasSortOption.LAST_TASTED -> R.string.sort_tasted
+                                MyTeasSortOption.PRICE -> R.string.sort_price
+                            }
+                            SortMenuItem(stringResource(label), state.sort == option) {
+                                viewModel.setSort(option)
+                                sortMenuExpanded = false
+                            }
+                        }
                     }
                 },
             )
@@ -186,10 +189,16 @@ internal fun CollectionList(
     onFilters: (com.macsia.teatiers.viewmodel.TeaFilters) -> Unit = {},
     reset: () -> Unit = { onAll(); onQuery("") },
 ) {
-    var showFilters by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    var previousSort by rememberSaveable { mutableStateOf(state.sort) }
+    LaunchedEffect(state.sort) {
+        if (previousSort != state.sort && state.items.isNotEmpty()) listState.scrollToItem(0)
+        previousSort = state.sort
+    }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
     if (showFilters) CollectionFilters(state.filters, { showFilters = false }, onFilters)
     Column(modifier) {
-        TeaSearchField(state.query, onQuery, stringResource(R.string.my_teas_search_hint))
+        if (!state.collectionEmpty) TeaSearchField(state.query, onQuery, stringResource(R.string.my_teas_search_hint))
         if (!state.collectionEmpty) {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -212,6 +221,7 @@ internal fun CollectionList(
             }
         }
 
+        if (state.filters.count > 0) ActiveFilters(state.filters, onFilters)
         when {
             // UX3-P2-3: spinner until Room's first read lands, so a cold start doesn't flash the
             // "no teas yet" empty state (which is indistinguishable from a real empty collection).
@@ -228,6 +238,7 @@ internal fun CollectionList(
                 reset = reset,
             )
             else -> LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -235,6 +246,8 @@ internal fun CollectionList(
                 items(state.items, key = { it.tea.id }) { item ->
                     MyTeaRow(
                         tea = item.tea,
+                        query = state.query,
+                        sort = state.sort,
                         boardText = if (item.boardCount > 0) {
                             boardQuantity(R.plurals.my_tea_board_count, item.boardCount, item.boardCount)
                         } else {
@@ -269,7 +282,14 @@ private fun SortMenuItem(label: String, selected: Boolean, onClick: () -> Unit) 
 }
 
 @Composable
-internal fun MyTeaRow(tea: Tea, boardText: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun MyTeaRow(
+    tea: Tea,
+    boardText: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    query: String = "",
+    sort: MyTeasSortOption = MyTeasSortOption.NAME,
+) {
     Surface(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
@@ -285,7 +305,7 @@ internal fun MyTeaRow(tea: Tea, boardText: String, onClick: () -> Unit, modifier
                 Text(
                     text = tea.displayName,
                     style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (tea.secondaryName.isNotEmpty()) {
@@ -296,6 +316,14 @@ internal fun MyTeaRow(tea: Tea, boardText: String, onClick: () -> Unit, modifier
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (tea.sampleIdentity.isNotBlank()) {
+                    Text(tea.sampleIdentity, style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                remember(tea, query) { tea.journalExcerpt(query) }?.let {
+                    Text(stringResource(R.string.journal_excerpt, it), style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(8.dp))
                 FlowRow(
@@ -310,7 +338,7 @@ internal fun MyTeaRow(tea: Tea, boardText: String, onClick: () -> Unit, modifier
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                InventoryLine(tea)
+                InventoryLine(tea, sort)
                 // Display-only enrichment state (UX3-P1-4): My Teas showed nothing for an in-flight /
                 // failed resolve. Retry lives on the detail screen (this row is one merged TalkBack
                 // button, so a nested retry control here would break that), reached by tapping through.

@@ -4,21 +4,15 @@ import com.macsia.teatiers.data.repository.levenshtein
 import com.macsia.teatiers.domain.model.Board
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaType
+import com.macsia.teatiers.domain.model.averageRating
 import java.text.Collator
 import java.util.Locale
 
 /** One row in the cross-board "my teas" list: the shared user-tea plus how many boards it sits on. */
 data class MyTeaItem(val tea: Tea, val boardCount: Int)
 
-/**
- * How to order the "my teas" list (UX-F-2). [NAME] (the existing default) and [TYPE] (grouped by
- * the GB/T 30766-2014 category order [TeaType] already declares, then by name within a group), and
- * [CREATED] (most recently added first, R4-F-1) are the orderings the current data supports cleanly.
- * Sorting by tier still isn't well-defined here (a shared tea can sit at a different tier on every
- * board it's placed on, decisions.md #42), and "rating" stays a product decision (flavor is
- * multi-axis, not a single scalar).
- */
-enum class MyTeasSortOption { NAME, TYPE, CREATED }
+/** Tier ranks belong to boards. Ratings here come only from the personal tasting journal. */
+enum class MyTeasSortOption { NAME, TYPE, CREATED, RATING, LAST_TASTED, PRICE }
 
 /** Immutable UI state for the "my teas" screen (decisions.md #27). */
 data class MyTeasUiState(
@@ -73,7 +67,7 @@ fun filterMyTeas(
     val needle = query.trim().lowercase()
     // ru-first (decisions.md #12): a Russian collator still orders Latin/CJK sensibly, just not by a
     // script-specific rule of its own — recreated per call since Collator is not guaranteed thread-safe.
-    val collator = Collator.getInstance(Locale("ru")).apply { strength = Collator.SECONDARY }
+    val collator = Collator.getInstance(Locale.forLanguageTag("ru")).apply { strength = Collator.SECONDARY }
     val byName: Comparator<Tea> = compareBy(collator) { it.displayName }
     val comparator = when (sort) {
         MyTeasSortOption.NAME -> byName
@@ -84,6 +78,10 @@ fun filterMyTeas(
         // by name, so the ordering stays stable and deterministic instead of clumping arbitrarily.
         MyTeasSortOption.CREATED ->
             compareByDescending<Tea> { it.createdAtEpochMs ?: Long.MIN_VALUE }.then(byName)
+        MyTeasSortOption.RATING -> compareByDescending<Tea> { it.averageRating() }.then(byName)
+        MyTeasSortOption.LAST_TASTED ->
+            compareByDescending<Tea> { tea -> tea.tastings.maxOfOrNull { it.tastedAt } }.then(byName)
+        MyTeasSortOption.PRICE -> compareBy<Tea> { it.inventory.per100g ?: Long.MAX_VALUE }.then(byName)
     }
     return teas
         .asSequence()
@@ -119,18 +117,43 @@ internal fun Tea.matchesQuery(needle: String): Boolean {
     if (compact.isNotEmpty() && compact in latin) return true
     val chinese = (fields + category).map(::chineseKey)
     return needle.split(Whitespace).all { word ->
+        val noteWord = word.noteKey()
         val folded = word.pinyinKey()
         val key = chineseKey(word)
         (folded.isNotEmpty() && folded in latin) ||
-            category.contains(word) || tastings.any { it.note.contains(word, true) || it.brewing.contains(word, true) } ||
-            notes?.contains(word, ignoreCase = true) == true ||
+            category.contains(word) ||
             harvestYear?.toString()?.contains(word) == true ||
-            if (word.any { it in '\u3400'..'\u9fff' }) chinese.any { key in it }
+            (if (word.any { it in '\u3400'..'\u9fff' }) chinese.any { key in it }
             else fields.any { field ->
                 if (word.any(Char::isDigit)) field.contains(word, ignoreCase = true)
                 else fuzzyContains(field, word)
-            }
+            }) || journalFields().any { it.replace('ё', 'е', ignoreCase = true).contains(noteWord, true) }
     }
+}
+
+private fun String.noteKey() = lowercase().replace('ё', 'е')
+
+private fun Tea.journalFields(): Sequence<String> = sequence {
+    notes?.let { yield(it) }
+    for (entry in tastings) {
+        yield(entry.note)
+        yield(entry.brewing)
+    }
+}
+
+/** Show the portion that explains a hit, even for an old entry deep in the journal. */
+internal fun Tea.journalExcerpt(query: String): String? {
+    val words = query.trim().noteKey().split(Whitespace).filter { it.length >= 2 }
+    if (words.isEmpty()) return null
+    for (field in journalFields()) {
+        val text = field.trim().replace(Whitespace, " ")
+        val key = text.noteKey()
+        val match = words.firstNotNullOfOrNull { word -> key.indexOf(word).takeIf { it >= 0 } } ?: continue
+        val start = (match - 20).coerceIn(0, text.length)
+        val end = (start + 100).coerceAtMost(text.length)
+        return (if (start > 0) "…" else "") + text.substring(start, end) + (if (end < text.length) "…" else "")
+    }
+    return null
 }
 
 private val Whitespace = Regex("\\s+")

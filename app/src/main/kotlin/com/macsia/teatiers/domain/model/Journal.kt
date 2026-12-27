@@ -57,3 +57,23 @@ data class Tasting(
         require(brewing.length <= 400 && note.length <= 4000)
     }
 }
+
+/** A one-time adjustment on creation. A later journal edit never replays it. */
+data class StockUse(val beforeMg: Long, val usedMg: Long) {
+    init { require(usedMg in 1..beforeMg && beforeMg <= MAX_UNITS) }
+
+    val afterMg get() = beforeMg - usedMg
+
+    fun applyTo(stock: Inventory): Inventory {
+        check(stock.remainingMg == beforeMg)
+        return stock.copy(
+            remainingMg = afterMg,
+            status = if (afterMg == 0L) TeaStatus.FINISHED else TeaStatus.AVAILABLE,
+        )
+    }
+}
+
+fun Tea.averageRating(): Double? =
+    if (tastings.isEmpty()) null else tastings.sumOf { it.rating.toLong() }.toDouble() / tastings.size
+
+fun Tea.latestRecipe(): String? = tastings.filter { it.brewing.isNotBlank() }.maxByOrNull { it.tastedAt }?.brewing

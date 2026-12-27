@@ -18,6 +18,47 @@ class JournalTest {
     )
 
     @Test
+    fun stockUseChecksBalanceAndFinishesExactlyOnce() {
+        val partial = StockUse(50125, 5125).applyTo(stock)
+        assertEquals(45000L, partial.remainingMg)
+        assertEquals(stock.per100g, partial.per100g)
+        assertEquals(TeaStatus.FINISHED, StockUse(45000, 45000).applyTo(partial).status)
+        assertThrows(IllegalStateException::class.java) { StockUse(50125, 5125).applyTo(partial) }
+        for (invalid in listOf(0L, -1L, 50126L)) {
+            assertThrows(IllegalArgumentException::class.java) { StockUse(50125, invalid) }
+        }
+    }
+
+    @Test
+    fun dailyFiltersAndSortsUseMeasuredValuesWithUnknownsLast() {
+        val untried = tea.copy(id = "2", nameRu = "А", inventory = Inventory(), tastings = emptyList())
+        val recent = tea.copy(id = "3", inventory = stock.copy(paidKopecks = 0),
+            tastings = listOf(first.copy(tastedAt = 500, rating = 2, brewing = "95 °C"), first.copy(rating = 5)))
+        val teas = listOf(untried, tea, recent)
+        assertEquals(4.5, tea.averageRating())
+        assertNull(untried.averageRating())
+        assertEquals("95 °C", recent.latestRecipe())
+        assertEquals(listOf(tea, recent, untried), filterMyTeas(teas, "", null, MyTeasSortOption.RATING))
+        for (sort in listOf(MyTeasSortOption.LAST_TASTED, MyTeasSortOption.PRICE)) {
+            assertEquals(listOf(recent, tea, untried), filterMyTeas(teas, "", null, sort))
+        }
+        val favorites = TeaFilters(status = TeaStatus.AVAILABLE, tasting = TastingFilter.FAVORITES)
+        assertEquals(2, favorites.count)
+        assertEquals(listOf(tea), teas.filter(favorites::matches))
+        assertEquals(listOf(untried), teas.filter(TeaFilters(tasting = TastingFilter.UNRATED)::matches))
+    }
+
+    @Test
+    fun searchShowsMatchingHistoryEvenWhenTheNoteIsLong() {
+        val sample = tea.copy(notes = "Заметка ".repeat(120) + "Сухофрукты и мёд")
+        assertTrue(sample.matchesQuery("мед 90"))
+        assertTrue(sample.journalExcerpt("сухофрукты")?.contains("Сухофрукты") == true)
+        assertEquals("90 °C", sample.journalExcerpt("90"))
+        assertNull(sample.journalExcerpt(""))
+        assertNull(sample.journalExcerpt("Юньнань"))
+    }
+
+    @Test
     fun decimalsAndPriceUseInitialWeight() {
         assertEquals(50125L, parseUnits("50,125", 3))
         assertEquals("50,125", 50125L.units(3))

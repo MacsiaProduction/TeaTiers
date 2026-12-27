@@ -11,6 +11,9 @@ import com.macsia.teatiers.domain.model.Board
 import com.macsia.teatiers.domain.model.CatalogImage
 import com.macsia.teatiers.domain.model.CatalogTeaDetail
 import com.macsia.teatiers.domain.model.FlavorScore
+import com.macsia.teatiers.domain.model.Inventory
+import com.macsia.teatiers.domain.model.StockUse
+import com.macsia.teatiers.domain.model.Tasting
 import com.macsia.teatiers.domain.model.Tea
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -50,11 +53,11 @@ class TeaDetailViewModel @Inject constructor(
 
     private val teaId = MutableStateFlow<String?>(null)
 
-    suspend fun saveStock(id: String, stock: com.macsia.teatiers.domain.model.Inventory) =
+    suspend fun saveStock(id: String, stock: Inventory) =
         repository.updateStock(id, stock)
 
-    suspend fun saveTasting(id: String, tasting: com.macsia.teatiers.domain.model.Tasting, editing: Boolean) =
-        repository.recordTasting(id, tasting, editing)
+    suspend fun saveTasting(id: String, tasting: Tasting, editing: Boolean, use: StockUse?) =
+        repository.recordTasting(id, tasting, editing, use)
 
     suspend fun removeTasting(id: String, entry: String) = repository.removeTasting(id, entry)
 

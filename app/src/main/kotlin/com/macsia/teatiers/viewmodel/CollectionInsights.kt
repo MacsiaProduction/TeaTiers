@@ -3,18 +3,30 @@ package com.macsia.teatiers.viewmodel
 import com.macsia.teatiers.domain.model.FlavorDimension
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaStatus
+import com.macsia.teatiers.domain.model.averageRating
+
+enum class TastingFilter { UNRATED, FAVORITES }
 
 data class TeaFilters(
     val status: TeaStatus? = null,
     val ranges: Map<FlavorDimension, IntRange> = emptyMap(),
+    val tasting: TastingFilter? = null,
 ) {
-    val count get() = ranges.size + if (status == null) 0 else 1
+    val count get() = ranges.size + listOfNotNull(status, tasting).size
 
     fun matches(tea: Tea): Boolean =
-        (status == null || status == tea.inventory.status) && ranges.all { (axis, range) ->
+        (status == null || status == tea.inventory.status) && matchesTasting(tea) && ranges.all { (axis, range) ->
             tea.flavor.any { it.dimension == axis && it.intensity in range }
         }
+
+    private fun matchesTasting(tea: Tea) = when (tasting) {
+        null -> true
+        TastingFilter.UNRATED -> tea.tastings.isEmpty()
+        TastingFilter.FAVORITES -> tea.isFavorite()
+    }
 }
+
+private fun Tea.isFavorite() = (averageRating() ?: 0.0) >= 4.0
 
 data class CollectionStats(
     val size: Int = 0,
@@ -31,7 +43,7 @@ data class CollectionStats(
 fun summarize(teas: List<Tea>): CollectionStats {
     val rated = teas.filter { it.tastings.isNotEmpty() }
     // One vote per sample, even if a single tea has been brewed hundreds of times.
-    val favorites = rated.filter { tea -> tea.tastings.sumOf { it.rating.toLong() } >= 4L * tea.tastings.size }
+    val favorites = rated.filter { it.isFavorite() }
     val counts = favorites.flatMap { tea ->
         tea.flavor.filter { it.intensity >= 3 }.map { it.dimension }.distinct()
     }.groupingBy { it }.eachCount()

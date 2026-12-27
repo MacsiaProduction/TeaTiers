@@ -1,28 +1,47 @@
 package com.macsia.teatiers.ui.board
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.macsia.teatiers.R
 import com.macsia.teatiers.domain.model.FlavorDimension
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaStatus
+import com.macsia.teatiers.domain.model.averageRating
 import com.macsia.teatiers.domain.model.units
 import com.macsia.teatiers.viewmodel.CollectionStats
+import com.macsia.teatiers.viewmodel.MyTeasSortOption
 import com.macsia.teatiers.viewmodel.TeaFilters
+import com.macsia.teatiers.viewmodel.TastingFilter
+import java.text.NumberFormat
+import java.util.Date
 import kotlin.math.roundToInt
 
 @Composable
-internal fun InventoryLine(tea: Tea) {
+internal fun InventoryLine(tea: Tea, sort: MyTeasSortOption) {
     val items = listOfNotNull(
         tea.inventory.status?.let { stringResource(it.label) },
         tea.inventory.remainingMg?.let { stringResource(R.string.stock_amount, it.units(3)) },
-        tea.tastings.firstOrNull()?.let { stringResource(R.string.journal_short, it.rating) },
+        tea.averageRating()?.let {
+            val score = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }.format(it)
+            stringResource(R.string.journal_average, score)
+        },
+        if (sort == MyTeasSortOption.PRICE) tea.inventory.per100g?.let {
+            stringResource(R.string.stock_unit, it.units(2))
+        } else null,
+        if (sort == MyTeasSortOption.LAST_TASTED) tea.tastings.maxOfOrNull { it.tastedAt }?.let {
+            java.text.DateFormat.getDateInstance().format(Date(it))
+        } else null,
     )
     if (items.isNotEmpty()) FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
@@ -94,6 +113,17 @@ internal fun FilterBody(filters: TeaFilters, update: (TeaFilters) -> Unit) {
                 }, label = { Text(stringResource(status.label)) })
             }
         }
+        Text(stringResource(R.string.filter_journal), style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (option in TastingFilter.entries) {
+                FilterChip(selected = filters.tasting == option, onClick = {
+                    update(filters.copy(tasting = option.takeUnless { it == filters.tasting }))
+                }, label = { Text(stringResource(option.label)) })
+            }
+        }
+        if (filters.tasting == TastingFilter.FAVORITES) {
+            Text(stringResource(R.string.journal_average_hint), style = MaterialTheme.typography.bodySmall)
+        }
         Text(stringResource(R.string.filter_axis), style = MaterialTheme.typography.titleSmall)
         Text(stringResource(R.string.filter_info), style = MaterialTheme.typography.bodySmall)
         filters.ranges.forEach { (axis, range) ->
@@ -118,4 +148,37 @@ internal fun FilterBody(filters: TeaFilters, update: (TeaFilters) -> Unit) {
             }
         }
     }
+}
+
+private val TastingFilter.label get() = when (this) {
+    TastingFilter.UNRATED -> R.string.journal_unrated
+    TastingFilter.FAVORITES -> R.string.journal_favorites
+}
+
+@Composable
+internal fun ActiveFilters(filters: TeaFilters, update: (TeaFilters) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        filters.status?.let { status ->
+            RemoveFilter(stringResource(status.label)) { update(filters.copy(status = null)) }
+        }
+        filters.tasting?.let { tasting ->
+            RemoveFilter(stringResource(tasting.label)) { update(filters.copy(tasting = null)) }
+        }
+        filters.ranges.forEach { (axis, range) ->
+            RemoveFilter(stringResource(R.string.filter_range, stringResource(axis.labelRes), range.first, range.last)) {
+                update(filters.copy(ranges = filters.ranges - axis))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoveFilter(label: String, remove: () -> Unit) {
+    val description = stringResource(R.string.filter_remove, label)
+    InputChip(
+        selected = true, onClick = remove, label = { Text(label) },
+        trailingIcon = { Icon(Icons.Filled.Clear, contentDescription = null, modifier = Modifier.size(18.dp)) },
+        modifier = Modifier.semantics { contentDescription = description },
+    )
 }

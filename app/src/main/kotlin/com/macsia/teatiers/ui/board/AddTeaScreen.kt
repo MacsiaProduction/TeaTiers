@@ -669,22 +669,10 @@ fun AddTeaScreen(
     }
 
     if (confirmDiscard) {
-        AlertDialog(
-            onDismissRequest = { confirmDiscard = false },
-            title = { Text(stringResource(R.string.discard_changes_title)) },
-            text = { Text(stringResource(R.string.discard_changes_message)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDiscard = false
-                    viewModel.discard(onBack)
-                }) { Text(stringResource(R.string.discard_changes_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDiscard = false }) {
-                    Text(stringResource(R.string.discard_changes_keep))
-                }
-            },
-        )
+        DiscardChangesDialog({ confirmDiscard = false }) {
+            confirmDiscard = false
+            viewModel.discard(onBack)
+        }
     }
 
     if (confirmDelete) {
@@ -1098,4 +1086,15 @@ private fun FlavorSlider(label: String, value: Int, onValue: (Int) -> Unit) {
 private fun PurchaseKind.labelRes(): Int = when (this) {
     PurchaseKind.TEXT -> R.string.purchase_kind_text
     PurchaseKind.MARKETPLACE -> R.string.purchase_kind_marketplace
+}
+
+@Composable
+internal fun DiscardChangesDialog(keep: () -> Unit, discard: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = keep,
+        title = { Text(stringResource(R.string.discard_changes_title)) },
+        text = { Text(stringResource(R.string.discard_changes_message)) },
+        confirmButton = { TextButton(onClick = discard) { Text(stringResource(R.string.discard_changes_confirm)) } },
+        dismissButton = { TextButton(onClick = keep) { Text(stringResource(R.string.discard_changes_keep)) } },
+    )
 }

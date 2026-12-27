@@ -899,6 +899,7 @@ internal fun BoardSearchContent(
                 items(results, key = { it.placement.placementId }) { hit ->
                     MyTeaRow(
                         tea = hit.placement.tea,
+                        query = query,
                         boardText = hit.tier?.let { stringResource(R.string.board_search_tier, it.label) }
                             ?: stringResource(R.string.board_unranked),
                         onClick = { onOpenTea(hit.placement.tea.id) },

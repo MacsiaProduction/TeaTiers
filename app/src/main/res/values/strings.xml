@@ -56,7 +56,7 @@
     <string name="my_teas_count">%1$s · %2$d</string>
     <string name="my_teas_reset">Сбросить поиск и фильтр</string>
     <string name="my_teas_title">Мои чаи</string>
-    <string name="my_teas_search_hint">Найти чай</string>
+    <string name="my_teas_search_hint">Чай или заметка</string>
     <string name="my_teas_empty_title">Здесь будут все ваши чаи</string>
     <string name="my_teas_empty_hint">Добавьте чай на любую подборку — он появится здесь.</string>
     <string name="my_teas_none_found">Ничего не найдено</string>
@@ -552,7 +552,7 @@
     <string name="journal_more">Показать весь журнал</string>
     <string name="journal_less">Свернуть журнал</string>
     <string name="journal_delete">Удалить дегустацию?</string>
-    <string name="journal_delete_hint">Остальные записи и общая заметка о чае сохранятся.</string>
+    <string name="journal_delete_hint">Запас чая, остальные записи и общая заметка останутся без изменений.</string>
     <string name="journal_delete_action">Удалить запись</string>
     <string name="journal_rating">Ваша оценка от 1 до 5</string>
     <string name="journal_brewing">Как заваривали</string>
@@ -570,7 +570,7 @@
     <string name="stats_empty">Заполните вкус чая и оцените его при дегустации. Здесь появятся общие ноты чаёв со средней оценкой от 4 из 5.</string>
     <string name="filter_action">Фильтры</string>
     <string name="filter_active">Фильтры · %1$d</string>
-    <string name="filter_heading">Статус и вкус</string>
+    <string name="filter_heading">Фильтры</string>
     <string name="filter_axis">Интенсивность</string>
     <string name="filter_info">Выберите ноты и настройте диапазоны. Чай должен иметь оценку по каждой выбранной ноте.</string>
     <string name="filter_range">%1$s · %2$d–%3$d</string>
@@ -580,4 +580,21 @@
     <string name="stock_status">Статус</string>
     <string name="stock_amount">%1$s г</string>
     <string name="journal_short">%1$d из 5</string>
+    <string name="stock_full">Целая упаковка · %1$s г</string>
+    <string name="journal_repeat">Повторить заваривание</string>
+    <string name="journal_used">Списать из запаса, г</string>
+    <string name="journal_available">В запасе %1$s г. Оставьте поле пустым, чтобы не списывать чай.</string>
+    <string name="journal_bad_use">Введите больше 0 и не больше %1$s г или очистите поле.</string>
+    <string name="journal_finished">Статус изменится на «Закончился». Удаление записи не вернёт чай в запас.</string>
+    <string name="journal_after">Останется %1$s г. Удаление записи не вернёт чай в запас.</string>
+    <string name="sort_rating">Сначала лучшие по оценке</string>
+    <string name="sort_tasted">По последней дегустации</string>
+    <string name="sort_price">Дешевле за 100 г</string>
+    <string name="journal_average">В среднем %1$s из 5</string>
+    <string name="journal_excerpt">«%1$s»</string>
+    <string name="journal_unrated">Без дегустаций</string>
+    <string name="journal_favorites">Оценка 4+</string>
+    <string name="filter_remove">Убрать фильтр «%1$s»</string>
+    <string name="filter_journal">Дегустации</string>
+    <string name="journal_average_hint">Средняя оценка от 4 из 5 по всем дегустациям</string>
 </resources>
