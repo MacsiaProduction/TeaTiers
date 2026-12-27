@@ -2,7 +2,7 @@
 # (see context/git/TeaTiers/remarks.txt). Do not guess versions.
 [versions]
 kotlin = "2.4.0"
-springBoot = "4.1.0"
+springBoot = "4.1.4"
 springDependencyManagement = "1.1.7"
 mockk = "1.14.11"
 # OkHttp MockWebServer for client HTTP round-trip tests (test-only; not on runtimeClasspath, so it

@@ -10,18 +10,7 @@ plugins {
 group = "com.macsia.teatiers"
 version = "0.1.0-SNAPSHOT"
 
-// GHSA-5jmj-h7xm-6q6v: Spring Boot 4.1.0's BOM manages com.fasterxml.jackson.core:jackson-databind
-// 2.21.4. The prior override to 2.22.0 (the latest published minor) was STILL flagged — verified
-// against Maven Central's metadata: the fix landed as a 2.21.x patch (2.21.5) before 2.22.0 was even
-// cut; 2.22.0's own fix release (2.22.1) isn't published yet. Force 2.21.5 — a patch bump within
-// Boot's own pinned 2.21.x line, not a minor jump. Revisit once either 2.22.1 ships or Boot's BOM
-// itself moves to a fixed version. (Targets only the classic jackson 2 artifact; Boot's tools.jackson
-// 3.x is unaffected.)
-dependencyManagement {
-    dependencies {
-        dependency("com.fasterxml.jackson.core:jackson-databind:2.21.5")
-    }
-}
+// Use the Spring Boot BOM for both Jackson generations. It includes the 2.21.x fixes.
 
 dependencies {
     implementation(libs.spring.boot.starter.web)

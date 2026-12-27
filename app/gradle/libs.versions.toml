@@ -36,6 +36,7 @@ ackpine = "0.23.0"
 # Opt-in, GMS-free crash/diagnostics reporting (decision #111, research run 15 winner gpt).
 # ch.acra:acra-http posts to our first-party /client-diagnostics; Apache-2.0, no Google deps.
 acra = "5.13.1"
+guava = "33.7.2-android"
 # CycloneDX SBOM for the OSV-Scanner CI gate (decision #102). OSV can't read build.gradle.kts
 # directly, so we emit an SBOM of the resolved graph and scan that.
 cyclonedx = "3.2.4"
@@ -95,6 +96,7 @@ okhttp-bom = { group = "com.squareup.okhttp3", name = "okhttp-bom", version.ref 
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp" }
 ackpine-core = { group = "ru.solrudev.ackpine", name = "ackpine-core", version.ref = "ackpine" }
 ackpine-ktx = { group = "ru.solrudev.ackpine", name = "ackpine-ktx", version.ref = "ackpine" }
+guava = { group = "com.google.guava", name = "guava", version.ref = "guava" }
 acra-http = { group = "ch.acra", name = "acra-http", version.ref = "acra" }
 acra-limiter = { group = "ch.acra", name = "acra-limiter", version.ref = "acra" }
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver" }

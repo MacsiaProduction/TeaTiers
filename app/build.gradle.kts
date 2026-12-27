@@ -193,6 +193,11 @@ dependencies {
     // our first-party /client-diagnostics. acra-limiter throttles repeated reports.
     implementation(libs.acra.http)
     implementation(libs.acra.limiter)
+    constraints {
+        implementation(libs.guava) {
+            because("ACRA brings an older Guava through auto-service (GHSA-xxph-c9ww-hj94)")
+        }
+    }
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
