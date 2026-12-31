@@ -18,6 +18,20 @@ vision worker as active even when the worker itself uses much of the VRAM. Keep
 the projector on persistent storage and set `VISION_PROJECTOR` for the service.
 The launcher still checks the pinned digest before starting the worker.
 
+## GPU selection
+
+The launcher targets a single RX 9070 XT. It finds the AMD render node by PCI
+vendor and device IDs (1002:7550), reads the capacity counters from that device,
+and gives Mesa its current PCI slot via `DRI_PRIME=pci-…!`. Before starting
+inference it checks that the same runtime lists only the RX 9070 XT as Vulkan0.
+A missing or ambiguous card, a busy GPU, or an unexpected Vulkan device list
+leaves recognition to RapidOCR. Neither DRM card numbers nor the default Vulkan
+order are stable across boots.
+
+Use the same render node for capacity monitoring. After a hardware or driver
+change run the synthetic probe and verify the worker's render node and VRAM use.
+The gateway reads the launcher again at the next cold start.
+
 ## Zabbix checks
 
 Use numeric unsigned dependent items in the existing private host inventory.

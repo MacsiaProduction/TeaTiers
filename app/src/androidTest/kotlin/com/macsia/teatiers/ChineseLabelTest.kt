@@ -208,13 +208,17 @@ class ChineseLabelTest {
                     check(preview is OcrResult.Recognized && preview.preview) { preview.javaClass.simpleName }
                     val first = ScanUiState.Review(preview.corrected, raw = preview.text)
                     val initial = first.card(AddTeaForm())
-                    report("preview=$i ms=${SystemClock.elapsedRealtime()-start} title=${initial.name} weight=${initial.weight} check=${initial.checkWeight}")
+                    val previewMs = SystemClock.elapsedRealtime() - start
+                    report("preview=$i ms=$previewMs title=${initial.name.take(36)} weight=${initial.weight} " +
+                        "check=${initial.checkWeight} brand=${initial.vendor.take(18)} variety=${initial.variety.take(30)} " +
+                        "origin=${initial.origin.take(35)} type=${initial.type}")
                     val result = repo.ocr(bytes)
                     check(result is OcrResult.Recognized) { result.javaClass.simpleName }
                     val page = first.refined(first, ScanUiState.Review(result.corrected, raw = result.text), AddTeaForm())
                     val card = page.card(AddTeaForm())
+                    val totalMs = SystemClock.elapsedRealtime() - start
                     report("variety=$i value=${card.variety} hint=${card.suggestedOrigin} recipe=${card.temperature} ${card.time}")
-                    report("photo=$i ms=${SystemClock.elapsedRealtime()-start} title=${card.name.take(36)} " +
+                    report("photo=$i ms=$totalMs title=${card.name.take(36)} " +
                         "weight=${card.weight} uncertain=${card.checkWeight} brand=${card.vendor.take(18)} " +
                         "origin=${card.origin.take(35)} type=${card.type} pinyin=${card.pinyin.take(38)}")
                     page
