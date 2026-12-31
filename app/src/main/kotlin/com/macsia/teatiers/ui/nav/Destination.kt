@@ -22,7 +22,7 @@ sealed interface Destination {
     /** Browse the whole shared catalog (#42 follow-up) — pick a tea to add to a board. */
     data object BrowseCatalog : Destination
     data class Board(val boardId: String) : Destination
-    data class TeaDetail(val teaId: String) : Destination
+    data class TeaDetail(val teaId: String, val brew: Boolean = false) : Destination
 
     /**
      * Add a tea to [boardId]; [catalogTeaId] (set when entered from browse) pre-picks that tea.
@@ -41,7 +41,7 @@ private fun Destination.encode(): String = when (this) {
     Destination.Attributions -> "attributions"
     Destination.BrowseCatalog -> "browse-catalog"
     is Destination.Board -> "board:$boardId"
-    is Destination.TeaDetail -> "tea:$teaId"
+    is Destination.TeaDetail -> if (brew) "brew:$teaId" else "tea:$teaId"
     // boardId is a ':'-free uuid slug, so '|' safely separates the optional catalog id (+ "|new" flag).
     is Destination.AddTea -> "add:$boardId" + (catalogTeaId?.let { "|$it" + (if (forceNew) "|new" else "") } ?: "")
     is Destination.EditTea -> "edit-tea:$teaId"
@@ -60,7 +60,8 @@ private fun String.decodeDestination(): Destination {
         "attributions" -> Destination.Attributions
         "browse-catalog" -> Destination.BrowseCatalog
         "board" -> arg?.let(Destination::Board) ?: Destination.Boards
-        "tea" -> arg?.let(Destination::TeaDetail) ?: Destination.Boards
+        "brew" -> arg?.let { Destination.TeaDetail(it, brew = true) } ?: Destination.Boards
+        "tea" -> arg?.let { Destination.TeaDetail(it) } ?: Destination.Boards
         "add" -> arg?.let { a ->
             // "boardId" | "boardId|catalogId" (browse) | "boardId|catalogId|new" (add-another); a
             // malformed id falls back to no pre-pick.

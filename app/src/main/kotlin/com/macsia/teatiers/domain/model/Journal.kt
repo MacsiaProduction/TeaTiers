@@ -58,22 +58,44 @@ data class Tasting(
     }
 }
 
-/** A one-time adjustment on creation. A later journal edit never replays it. */
-data class StockUse(val beforeMg: Long, val usedMg: Long) {
-    init { require(usedMg in 1..beforeMg && beforeMg <= MAX_UNITS) }
-
-    val afterMg get() = beforeMg - usedMg
-
-    fun applyTo(stock: Inventory): Inventory {
-        check(stock.remainingMg == beforeMg)
-        return stock.copy(
-            remainingMg = afterMg,
-            status = if (afterMg == 0L) TeaStatus.FINISHED else TeaStatus.AVAILABLE,
-        )
+// Keep the legacy backup field intact on unrelated edits. Normalize only values that
+// the older schema cannot represent after a change of status or pack size.
+fun Inventory.editPurchase(status: TeaStatus?, weight: Long?, price: Long?): Inventory {
+    val legacy = when (status) {
+        TeaStatus.FINISHED -> 0L
+        TeaStatus.WANTED -> null
+        else -> remainingMg?.takeIf { (weight == null || it <= weight) && (status == null || it > 0) }
     }
+    return Inventory(status, weight, legacy, price)
 }
 
 fun Tea.averageRating(): Double? =
     if (tastings.isEmpty()) null else tastings.sumOf { it.rating.toLong() }.toDouble() / tastings.size
 
 fun Tea.latestRecipe(): String? = tastings.filter { it.brewing.isNotBlank() }.maxByOrNull { it.tastedAt }?.brewing
+
+/** The label line is editable. Offer only recognizable brew directions, never the pack size. */
+fun Tea.labelRecipe(): String? = notes?.lineSequence()?.mapNotNull { line ->
+    val parts = line.split(" · ")
+    val start = parts.indexOfFirst { temperature.matches(it) || duration.matches(it) }
+    if (start < 0) null else parts.drop(start).take(3)
+        .takeWhile { temperature.matches(it) || duration.matches(it) || dose.matches(it) }
+        .joinToString(" · ").takeIf { it.length <= 400 }
+}?.lastOrNull()
+
+private val dose = Regex("""\d{1,3}(?:[.,]\d+)?\s*(?:г|g|克)(?:\s*(?:на|/)\s*\d{1,4}\s*(?:мл|ml|毫升))?""")
+private val temperature = Regex("""[0-9]{2,3}(?:[-–][0-9]{2,3})?\s*(?:°[СC]|℃)""")
+private val duration = Regex("""([0-9]{1,3})(?:[-–][0-9]{1,3})?\s*(мин(?:ут[ыа]?)?|сек(?:унд[ыа]?)?|с|秒|分钟|分鐘)\.?""")
+
+fun brewSeconds(recipe: String): Int? {
+    val time = recipe.split(" · ").firstNotNullOfOrNull { duration.matchEntire(it.trim()) } ?: return null
+    val unit = time.groupValues[2]
+    val seconds = time.groupValues[1].toInt() * if (unit.startsWith("мин") || unit.startsWith("分")) 60 else 1
+    return seconds.takeIf { it in 1..3600 }
+}
+
+fun Tea.newPack(stock: Inventory): Tea = Tea(
+    id = java.util.UUID.randomUUID().toString(), type = type, nameRu = nameRu, nameZh = nameZh,
+    nameEn = nameEn, pinyin = pinyin, vendor = vendor, product = product, origin = origin,
+    catalogTeaId = catalogTeaId, inventory = stock, notes = labelRecipe(),
+)

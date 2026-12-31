@@ -31,6 +31,9 @@ class BoardViewModel @Inject constructor(
     private val eventHost = UiEventHost()
     val events get() = eventHost.events
 
+    val boardsFailed get() = repository.boardsFailed
+    fun retryReads() = repository.retryReads()
+
     private val boardId = MutableStateFlow<String?>(null)
 
     fun bind(id: String) {
@@ -66,9 +69,7 @@ class BoardViewModel @Inject constructor(
         boardId,
         repository.boardsLoaded,
     ) { boards, id, loaded ->
-        // Loading until a board is bound AND the boards flow has emitted at least once. Once loaded,
-        // a missing id is NotFound (deleted board, or the terminal read-failure empty list) — never a
-        // perpetual spinner (R4-REG-2).
+        // An unknown ID is meaningful only after a successful read.
         when {
             id == null || !loaded -> BoardScreenState.Loading
             else -> boards.firstOrNull { it.id == id }?.toUiState()

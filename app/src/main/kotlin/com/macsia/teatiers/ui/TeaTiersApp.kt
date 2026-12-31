@@ -30,7 +30,13 @@ fun TeaTiersApp() {
         mutableStateListOf<Destination>(Destination.Boards)
     }
 
-    fun navigate(destination: Destination) = backStack.add(destination)
+    fun navigate(destination: Destination) {
+        val current = backStack.last()
+        if (current is Destination.TeaDetail && current.brew) {
+            backStack[backStack.lastIndex] = current.copy(brew = false)
+        }
+        backStack.add(destination)
+    }
     fun pop() {
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
     }
@@ -48,6 +54,8 @@ fun TeaTiersApp() {
                 Destination.Boards ->
                 BoardsScreen(
                     onOpenBoard = { navigate(Destination.Board(it)) },
+                    openTea = { id, brew -> navigate(Destination.TeaDetail(id, brew)) },
+                    addTea = { navigate(Destination.AddTea(it)) },
                     onOpenMyTeas = { navigate(Destination.MyTeas) },
                     onOpenBrowseCatalog = { navigate(Destination.BrowseCatalog) },
                     onOpenSettings = { navigate(Destination.Settings) },
@@ -91,6 +99,8 @@ fun TeaTiersApp() {
             is Destination.TeaDetail ->
                 TeaDetailScreen(
                     teaId = current.teaId,
+                    startBrewing = current.brew,
+                    openPack = { navigate(Destination.TeaDetail(it)) },
                     onBack = ::pop,
                     onEdit = { teaId -> navigate(Destination.EditTea(teaId)) },
                 )

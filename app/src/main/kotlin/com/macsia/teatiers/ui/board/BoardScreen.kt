@@ -137,11 +137,13 @@ fun BoardScreen(
     viewModel: BoardViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(boardId) { viewModel.bind(boardId) }
+    val failed by viewModel.boardsFailed.collectAsStateWithLifecycle()
     val screenState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     CollectUiEvents(viewModel.events, snackbarHostState)
     BoardContent(
         state = (screenState as? BoardScreenState.Loaded)?.board,
+        retryRead = if (failed) viewModel::retryReads else null,
         notFound = screenState is BoardScreenState.NotFound,
         snackbarHostState = snackbarHostState,
         onBack = onBack,
@@ -162,6 +164,7 @@ fun BoardScreen(
 private fun BoardContent(
     state: BoardUiState?,
     notFound: Boolean,
+    retryRead: (() -> Unit)?,
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
     onOpenTea: (String) -> Unit,
@@ -257,15 +260,13 @@ private fun BoardContent(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { innerPadding ->
             if (state == null) {
-                // UX3-P2-1: a spinner while the board loads, matching Boards/Detail/Browse — this was
-                // the one screen that showed a blank scaffold during the cold-start read. R4-REG-2: once
-                // the boards flow has loaded but this board can't be resolved (deleted, or a terminal
-                // read failure), show a message instead of a spinner that would otherwise spin forever.
                 Box(
                     Modifier.fillMaxSize().padding(innerPadding).padding(ScreenInset),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (notFound) {
+                    if (retryRead != null) {
+                        ReadFailure(retryRead)
+                    } else if (notFound) {
                         Text(
                             text = stringResource(R.string.board_load_failed),
                             style = MaterialTheme.typography.bodyLarge,
@@ -278,7 +279,7 @@ private fun BoardContent(
                 return@Scaffold
             }
             val isFullyEmpty = state.tiers.all { it.placements.isEmpty() } && state.unranked.isEmpty()
-            if (isFullyEmpty) {
+            if (isFullyEmpty && retryRead == null) {
                 EmptyBoard(
                     onAddTea = onAddTea,
                     modifier = Modifier.fillMaxSize().padding(innerPadding),
@@ -291,6 +292,7 @@ private fun BoardContent(
                 contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
+                if (retryRead != null) item { ReadFailure(retryRead) }
                 if (featured != null) {
                     item(key = "featured") {
                         FeaturedTea(

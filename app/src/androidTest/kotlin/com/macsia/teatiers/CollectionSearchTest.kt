@@ -46,7 +46,18 @@ class CollectionSearchTest {
         val deadline = SystemClock.elapsedRealtime() + 7000
         while (SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(150)
-            val root = instrumentation.uiAutomation.rootInActiveWindow ?: continue
+            // Android 9 can lose the active accessibility root when a Compose dialog closes
+            // even though the same activity is still focused. Resolve that window explicitly.
+            val automation = instrumentation.uiAutomation
+            val root = automation.rootInActiveWindow ?: run {
+                val info = automation.serviceInfo
+                val flag = android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                if (info.flags and flag == 0) {
+                    info.flags = info.flags or flag
+                    automation.serviceInfo = info
+                }
+                automation.windows.firstOrNull { it.isFocused }?.root
+            } ?: continue
             if (root.packageName?.toString() == context.packageName) nodes(root).firstOrNull(test)?.let { return it }
         }
         error("Missing $description")
@@ -82,8 +93,8 @@ class CollectionSearchTest {
                             0 -> StockEditor(stock, { step.value = 1 }) {
                                 if (it.status == TeaStatus.FINISHED && it.remainingMg == 0L && it.per100g == 66667L) saved.countDown()
                             }
-                            1 -> TastingEditor(null, { step.value = 2 }, {}, stock.remainingMg, "90 °C") { entry, use ->
-                                if (entry.rating == 4 && entry.tastedAt > 0 && entry.brewing == "90 °C" && use == null) saved.countDown()
+                            1 -> TastingEditor(null, { step.value = 2 }, {}, "90 °C") { entry ->
+                                if (entry.rating == 4 && entry.tastedAt > 0 && entry.brewing == "90 °C") saved.countDown()
                             }
                             2 -> CollectionFilters(TeaFilters(), { step.value = 3 }) {
                                 if (it.ranges[FlavorDimension.SWEETNESS] == 3..5) saved.countDown()
@@ -92,8 +103,10 @@ class CollectionSearchTest {
                     }
                 }
             }
+            awaitNode("purchase form") { it.text?.contains(context.getString(R.string.stock_initial)) == true }
+            val purchase = nodes(checkNotNull(instrumentation.uiAutomation.rootInActiveWindow))
+            check(purchase.count { it.isEditable } == 2) // pack size and price only
             click(context.getString(R.string.stock_finished))
-            awaitNode("zero balance") { it.text?.contains(context.getString(R.string.stock_zero)) == true }
             click(context.getString(R.string.action_save))
             awaitNode("rating") { it.text?.contains(context.getString(R.string.journal_rating)) == true }
             click("4")
@@ -104,6 +117,45 @@ class CollectionSearchTest {
             click(context.getString(R.string.flavor_sweetness))
             click(context.getString(R.string.filter_apply))
             check(saved.await(3, TimeUnit.SECONDS))
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            instrumentation.waitForIdleSync()
+        }
+    }
+
+    @Test
+    fun dailyChoiceAndStatistics() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("privateDrill") == "true")
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val sample = Tea(id = "daily", nameRu = "Дянь Хун", type = TeaType.BLACK,
+            inventory = Inventory(TeaStatus.AVAILABLE, 150000, 12000, 50000))
+        val step = mutableStateOf(0)
+        val done = CountDownLatch(2)
+        try {
+            instrumentation.runOnMainSync {
+                activity.setContent {
+                    TeaTiersTheme {
+                        if (step.value == 0) com.macsia.teatiers.ui.board.TodayCard(
+                            com.macsia.teatiers.viewmodel.dailySelection(listOf(sample)), emptyList(),
+                            { id, brew -> if (brew && id == sample.id) step.value = 1 }, {}, { filter, _ ->
+                                if (filter.ranges[FlavorDimension.SWEETNESS] == 3..5 &&
+                                    filter.status == TeaStatus.AVAILABLE) done.countDown()
+                            },
+                        ) else com.macsia.teatiers.ui.board.StatisticsDialog(
+                            com.macsia.teatiers.viewmodel.summarize(listOf(sample)), {},
+                        ) { if (it.status == TeaStatus.AVAILABLE) done.countDown() }
+                    }
+                }
+            }
+            click(context.getString(R.string.daily_try))
+            click(context.getString(R.string.daily_find))
+            click(context.getString(R.string.flavor_sweetness))
+            click(context.getString(R.string.filter_apply))
+            click(context.getString(R.string.quick_brew))
+            click(context.getString(R.string.stock_available))
+            check(done.await(3, TimeUnit.SECONDS))
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
             instrumentation.waitForIdleSync()

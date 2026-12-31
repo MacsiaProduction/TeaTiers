@@ -563,21 +563,15 @@ fun AddTeaScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
-                QuickRateDimensions.forEach { dimension ->
+                val visible = QuickRateDimensions + visibleExtendedDimensions(form.flavors, flavorsExpanded)
+                visible.forEach { dimension ->
                     FlavorSlider(
                         label = stringResource(dimension.labelRes),
-                        value = form.flavors[dimension] ?: 0,
+                        value = form.flavors[dimension],
                         onValue = { viewModel.setFlavor(dimension, it) },
                     )
                 }
-                visibleExtendedDimensions(form.flavors, flavorsExpanded).forEach { dimension ->
-                    FlavorSlider(
-                        label = stringResource(dimension.labelRes),
-                        value = form.flavors[dimension] ?: 0,
-                        onValue = { viewModel.setFlavor(dimension, it) },
-                    )
-                }
-                val hiddenExtended = ExtendedRateDimensions.count { (form.flavors[it] ?: 0) == 0 }
+                val hiddenExtended = ExtendedRateDimensions.count { it !in form.flavors }
                 if (flavorsExpanded || hiddenExtended > 0) {
                     TextButton(onClick = { flavorsExpanded = !flavorsExpanded }) {
                         Text(
@@ -1065,19 +1059,20 @@ private fun ChipRow(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun FlavorSlider(label: String, value: Int, onValue: (Int) -> Unit) {
-    // Label the adjustable slider for TalkBack (the value digit alone is shown only visually).
-    val description = stringResource(R.string.a11y_flavor_dim, label, value)
+private fun FlavorSlider(label: String, value: Int?, onValue: (Int?) -> Unit) {
+    val description = if (value == null) stringResource(R.string.flavor_unrated, label)
+        else stringResource(R.string.a11y_flavor_dim, label, value)
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(text = label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Text(text = value.toString(), style = MaterialTheme.typography.labelLarge)
+            Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = { onValue(if (value == null) 0 else null) }) {
+                Text(if (value == null) stringResource(R.string.flavor_zero) else stringResource(R.string.flavor_reset, value))
+            }
         }
         androidx.compose.material3.Slider(
-            value = value.toFloat(),
+            value = (value ?: 0).toFloat(),
             onValueChange = { onValue(it.roundToInt()) },
-            valueRange = 0f..5f,
-            steps = 4,
+            valueRange = 0f..5f, steps = 4,
             modifier = Modifier.semantics { contentDescription = description },
         )
     }

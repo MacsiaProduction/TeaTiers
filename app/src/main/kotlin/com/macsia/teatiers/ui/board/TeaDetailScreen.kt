@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,15 +80,22 @@ fun TeaDetailScreen(
     onEdit: (String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: TeaDetailViewModel = hiltViewModel(),
+    startBrewing: Boolean = false,
+    openPack: (String) -> Unit = {},
 ) {
     LaunchedEffect(teaId) { viewModel.bind(teaId) }
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val observed by viewModel.uiState.collectAsStateWithLifecycle()
+    // Both destinations briefly share a ViewModel during the navigation crossfade.
+    val uiState = observed.takeUnless { it is TeaDetailUiState.Loaded && it.tea.id != teaId }
+        ?: TeaDetailUiState.Loading
     val referenceFlavors by viewModel.referenceFlavors.collectAsStateWithLifecycle()
     val referenceImages by viewModel.referenceImages.collectAsStateWithLifecycle()
     val loaded = uiState as? TeaDetailUiState.Loaded
     val boards by viewModel.boards.collectAsStateWithLifecycle()
     var menuExpanded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var buying by rememberSaveable(teaId) { mutableStateOf(false) }
+    var packBoard by rememberSaveable(teaId) { mutableStateOf<String?>(null) }
     var showBoardPicker by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     CollectUiEvents(viewModel.events, snackbarHostState)
@@ -152,6 +160,7 @@ fun TeaDetailScreen(
                     contentAlignment = Alignment.Center,
                 ) { CircularProgressIndicator() }
 
+            TeaDetailUiState.ReadError -> ReadFailure(viewModel::retryRead, Modifier.padding(innerPadding))
             TeaDetailUiState.NotFound ->
                 Box(
                     Modifier.fillMaxSize().padding(innerPadding),
@@ -170,7 +179,8 @@ fun TeaDetailScreen(
                     referenceFlavors = referenceFlavors,
                     referenceImages = referenceImages,
                     journal = {
-                        TeaJournal(state.tea, viewModel::saveStock, viewModel::saveTasting, viewModel::removeTasting)
+                        TeaJournal(state.tea, viewModel::saveStock, viewModel::saveTasting,
+                            viewModel::removeTasting, startBrewing) { buying = true }
                     },
                     onUseReference = viewModel::useReferenceAsMyRating,
                     onRetryEnrichment = viewModel::retryEnrichment,
@@ -183,6 +193,27 @@ fun TeaDetailScreen(
         }
     }
 
+    if (buying) {
+        BoardPickerDialog(
+            title = stringResource(R.string.pack_where),
+            boards = boards.map { BoardChoice(it.id, it.name) },
+            emptyText = stringResource(R.string.detail_add_to_board_empty),
+            onPick = { buying = false; packBoard = it },
+            onDismiss = { buying = false },
+        )
+    }
+    packBoard?.let { board ->
+        loaded?.tea?.takeIf { it.id == teaId }?.let { source ->
+            val weight = source.inventory.initialMg
+            val stock = com.macsia.teatiers.domain.model.Inventory(
+                com.macsia.teatiers.domain.model.TeaStatus.AVAILABLE, weight)
+            StockEditor(stock, { packBoard = null }, newPack = true) { value ->
+                val saved = viewModel.repurchase(source, board, value)
+                packBoard = null
+                openPack(saved)
+            }
+        }
+    }
     if (showBoardPicker) {
         BoardPickerDialog(
             title = stringResource(R.string.detail_add_to_board_title),

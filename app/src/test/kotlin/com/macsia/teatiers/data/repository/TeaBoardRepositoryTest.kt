@@ -14,6 +14,12 @@ import com.macsia.teatiers.domain.model.TeaType
 import com.macsia.teatiers.domain.model.Tier
 import com.macsia.teatiers.domain.model.TierTemplate
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -57,6 +63,37 @@ class TeaBoardRepositoryTest {
         val seed = boards.toSeedEntities()
         dao.seed(seed.boards, seed.tiers, seed.catalogRefs, seed.teas, seed.placements, seed.flavors, seed.purchases, seed.photos)
         return TeaBoardRepository(dao, photoStore, backgroundScope, SampleBoardProvider(), onboarding)
+    }
+
+    @Test
+    fun sustainedReadErrorKeepsTheLastBoardUntilManualRetry() = runTest(UnconfinedTestDispatcher()) {
+        var attempts = 0
+        val dao = object : FakeTeaDao() {
+            override fun observeBoards() = flow {
+                attempts++
+                if (attempts == 1) emit(super.observeBoards().first())
+                if (attempts <= 4) error("test read error")
+                emitAll(super.observeBoards())
+            }
+        }
+        val seed = listOf(seededBoard).toSeedEntities()
+        dao.seed(seed.boards, seed.tiers, seed.catalogRefs, seed.teas, seed.placements, seed.flavors, seed.purchases, seed.photos)
+        mockkStatic(android.util.Log::class)
+        try {
+            every { android.util.Log.e(any(), any(), any()) } returns 0
+            val repository = TeaBoardRepository(dao, FakePhotoStore(), backgroundScope, SampleBoardProvider(),
+                FakeOnboardingState(seeded = true))
+            testScheduler.advanceTimeBy(2000)
+            assertTrue(repository.boardsFailed.value)
+            assertEquals(4, attempts)
+            assertEquals("b", repository.boards.value.single().id)
+            repository.retryReads()
+            testScheduler.runCurrent()
+            assertEquals(5, attempts)
+            assertFalse(repository.boardsFailed.value)
+        } finally {
+            unmockkStatic(android.util.Log::class)
+        }
     }
 
     @Test

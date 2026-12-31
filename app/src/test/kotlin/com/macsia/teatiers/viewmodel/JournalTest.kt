@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class JournalTest {
+    private fun Tea.journalExcerpt(query: String) = journalMatches(query).firstOrNull()?.excerpt
+
     private val first = Tasting("a", 100, 4, "90 °C", "Мёд")
     private val stock = Inventory(TeaStatus.AVAILABLE, 150000, 50125, 100000)
     private val tea = Tea(
@@ -18,15 +20,74 @@ class JournalTest {
     )
 
     @Test
-    fun stockUseChecksBalanceAndFinishesExactlyOnce() {
-        val partial = StockUse(50125, 5125).applyTo(stock)
-        assertEquals(45000L, partial.remainingMg)
-        assertEquals(stock.per100g, partial.per100g)
-        assertEquals(TeaStatus.FINISHED, StockUse(45000, 45000).applyTo(partial).status)
-        assertThrows(IllegalStateException::class.java) { StockUse(50125, 5125).applyTo(partial) }
-        for (invalid in listOf(0L, -1L, 50126L)) {
-            assertThrows(IllegalArgumentException::class.java) { StockUse(50125, invalid) }
-        }
+    fun labelOnlyPrefillsReviewedMassAndRecognizedBrewDirections() {
+        val scan = ScannedCard("Улун", "", TeaType.OOLONG, "150克", temperature = "95 °C",
+            time = "2 мин", dose = "5 г")
+        val sample = scan.applyTo(AddTeaForm()).toTea()
+        assertEquals(150000L, sample.inventory.initialMg)
+        assertNull(sample.inventory.remainingMg)
+        assertEquals("95 °C · 2 мин · 5 г", sample.labelRecipe())
+        assertEquals(120, brewSeconds(checkNotNull(sample.labelRecipe())))
+        assertEquals(5, brewSeconds("5秒"))
+        assertEquals(240, brewSeconds("4–5 минут"))
+        assertNull(brewSeconds("2025 г · 30 г"))
+        assertNull(scan.copy(checkWeight = true).applyTo(AddTeaForm()).toTea().inventory.initialMg)
+        assertEquals(12500L, packMilligrams("12,5 г"))
+        listOf("0 г", "5 г на 100 мл", "150", "20 bags", "150克?").forEach { assertNull(packMilligrams(it)) }
+    }
+
+    @Test
+    fun repeatedPurchaseDoesNotCopyPrivateHistoryOrSpend() {
+        val pack = tea.newPack(Inventory(TeaStatus.AVAILABLE, 50000, 50000))
+        assertNotEquals(tea.id, pack.id)
+        assertTrue(pack.tastings.isEmpty() && pack.flavor.isEmpty())
+        assertNull(pack.inventory.paidKopecks)
+        assertEquals(tea.nameZh, pack.nameZh)
+        assertEquals(50125L, tea.inventory.remainingMg)
+    }
+
+    @Test
+    fun explicitZeroSurvivesEditingAndUnratedStaysUnknown() {
+        val zero = tea.copy(flavor = listOf(FlavorScore(FlavorDimension.BITTERNESS, 0)))
+        val filter = TeaFilters(ranges = mapOf(FlavorDimension.BITTERNESS to 0..1))
+        assertTrue(filter.matches(zero.toForm().toTea()))
+        assertFalse(filter.matches(zero.copy(flavor = emptyList()).toForm().toTea()))
+    }
+
+    @Test
+    fun homeAndStatisticsExcludeMissingMeasurements() {
+        val fresh = tea.copy(id = "fresh", inventory = Inventory(TeaStatus.AVAILABLE), tastings = emptyList())
+        val unknown = tea.copy(id = "missing", flavor = emptyList(), inventory = Inventory())
+        val done = tea.copy(id = "done", inventory = Inventory(TeaStatus.FINISHED, remainingMg = 0L))
+        val all = listOf(tea, fresh, unknown, done)
+        val today = dailySelection(all)
+        assertEquals(listOf(fresh, tea), today.options(null))
+        assertEquals(listOf(tea), today.options(TastingFilter.FAVORITES))
+        val stats = summarize(all)
+        assertEquals(3, stats.favoriteCount)
+        assertEquals(2, stats.measured[FlavorDimension.SWEETNESS])
+    }
+
+    @Test
+    fun journalShowsTheOldEntryAndSingleChineseCharacter() {
+        val old = first.copy(id = "old", note = "茶 и мёд")
+        val sample = tea.copy(tastings = List(3) { first.copy(id = it.toString(), note = "Цветы") } + old)
+        assertEquals(old, sample.journalMatches("茶").single().entry)
+        assertEquals(old, sample.journalMatches("мед").single().entry)
+        assertEquals(4, sample.journalMatches("мед цветы").size)
+    }
+
+    @Test
+    fun availabilityIsExplicitAndOldBalancesNeverBlockAnEdit() {
+        val old = stock.copy(status = null)
+        assertTrue(dailySelection(listOf(tea.copy(inventory = old))).ready.isEmpty())
+        assertEquals(50125L, old.editPurchase(null, 150000, 10).remainingMg)
+        assertNull(old.editPurchase(TeaStatus.AVAILABLE, 20000, 10).remainingMg)
+        assertNull(old.editPurchase(TeaStatus.WANTED, null, null).remainingMg)
+        val done = old.editPurchase(TeaStatus.FINISHED, null, null)
+        assertEquals(0L, done.remainingMg)
+        assertNull(done.editPurchase(TeaStatus.AVAILABLE, null, null).remainingMg)
+        assertEquals("90 °C", tea.copy(notes = "90 °C · личная заметка").newPack(Inventory()).notes)
     }
 
     @Test
@@ -86,9 +147,7 @@ class JournalTest {
         assertEquals(1, stats.favoriteCount)
         assertEquals(listOf(FlavorDimension.SWEETNESS to 1), stats.favoriteFlavors)
         assertEquals(100000L, stats.paidKopecks)
-        assertEquals(50125L, stats.remainingMg)
         assertEquals(2, stats.statusCounts[null])
-        assertNull(summarize(listOf(noRating)).remainingMg)
     }
 
     @Test

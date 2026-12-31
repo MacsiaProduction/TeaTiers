@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.shareIn
 import javax.inject.Inject
 
 /**
@@ -21,8 +22,24 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class MyTeasViewModel @Inject constructor(
-    repository: TeaBoardRepository,
+    private val repository: TeaBoardRepository,
 ) : ViewModel() {
+
+    val teasFailed get() = repository.teasFailed
+    val boardsFailed get() = repository.boardsFailed
+    fun retryReads() = repository.retryReads()
+
+    fun showGroup(group: TeaFilters, order: MyTeasSortOption = MyTeasSortOption.NAME) {
+        query.value = ""
+        filter.value = Selection(filters = group)
+        sort.value = order
+    }
+
+    // The home screen and My Teas share the same Room subscription during navigation.
+    private val samples = repository.allTeas.map { it to summarize(it) }
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
+    val today = samples.map { dailySelection(it.first) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DailySelection())
 
     private data class Selection(
         val type: TeaType? = null,
@@ -69,7 +86,7 @@ class MyTeasViewModel @Inject constructor(
     // Debounce the expensive query match, but keep the input field responsive on each keystroke.
     @OptIn(FlowPreview::class)
     private val filtered = combine(
-        repository.allTeas.map { it to summarize(it) },
+        samples,
         repository.boards,
         query.debounce { q -> if (q.isEmpty()) 0L else CATALOG_SEARCH_DEBOUNCE_MS },
         filter,

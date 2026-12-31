@@ -548,8 +548,10 @@ class AddTeaViewModel @Inject constructor(
         return true
     }
 
-    fun setFlavor(dimension: FlavorDimension, intensity: Int) {
-        _form.update { it.copy(flavors = it.flavors + (dimension to intensity)) }
+    fun setFlavor(dimension: FlavorDimension, intensity: Int?) {
+        _form.update {
+            it.copy(flavors = if (intensity == null) it.flavors - dimension else it.flavors + (dimension to intensity))
+        }
     }
 
     /** Only the reviewed name goes to search. Keep the form and its dirty baseline intact. */

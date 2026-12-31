@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.map
  * The aggregate now joins through [PlacementEntity] (decisions.md #42), so the boards-side
  * cache key is `boardId` and the per-placement sample reference resolves against the global pool.
  */
-class FakeTeaDao : TeaDao() {
+open class FakeTeaDao : TeaDao() {
 
     private val boards = mutableListOf<BoardEntity>()
     private val tiers = mutableListOf<TierEntity>()
@@ -191,10 +191,10 @@ class FakeTeaDao : TeaDao() {
         return 1
     }
 
-    override suspend fun editTasting(teaId: String, id: String, rating: Int, brewing: String, note: String): Int {
+    override suspend fun editTasting(teaId: String, id: String, tastedAt: Long, rating: Int, brewing: String, note: String): Int {
         val i = tastings.indexOfFirst { it.id == id && it.teaId == teaId }
         if (i < 0) return 0
-        tastings[i] = tastings[i].copy(rating = rating, brewing = brewing, note = note)
+        tastings[i] = tastings[i].copy(tastedAt = tastedAt, rating = rating, brewing = brewing, note = note)
         refresh()
         return 1
     }

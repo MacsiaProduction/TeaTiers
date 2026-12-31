@@ -76,6 +76,14 @@ class PrivateRestoreTest {
                     check(tea.notes == sample.notes && tea.inventory.per100g == 66667L && tea.inventory.remainingMg == 50125L)
                     check(manager.restoreSafetyBackup() is BackupResult.Imported)
                     check(dao.allTastings() == listOf(entries.last()))
+                    val original = checkNotNull(dao.loadTeaRow(sample.id))
+                    check(original.remainingMg == 50125L)
+                    check(runCatching { dao.insertTastings(listOf(entries.last())) }.isFailure)
+                    dao.insertTastings(listOf(entries.first()))
+                    check(dao.editTasting(sample.id, "a", 300L, 5, "95 °C", "茶") == 1)
+                    check(dao.allTastings().first().tastedAt == 300L)
+                    check(dao.removeTasting(sample.id, "a") == 1)
+                    check(dao.loadTeaRow(sample.id) == original)
                 }
             }
         } finally {

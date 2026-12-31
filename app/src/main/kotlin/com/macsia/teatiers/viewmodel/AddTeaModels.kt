@@ -33,7 +33,7 @@ val ExtendedRateDimensions: List<FlavorDimension> =
 
 /**
  * Which extended dimensions to render right now. Collapsed shows only the ones the user (or an
- * imported tea) already rated above zero, so editing a tea with a recorded smokiness never hides
+ * imported tea) already rated, including zero, so editing a tea with a recorded smokiness never hides
  * it; [expanded] reveals the rest. Pure so it is unit-testable without Compose.
  */
 fun visibleExtendedDimensions(
@@ -41,7 +41,7 @@ fun visibleExtendedDimensions(
     expanded: Boolean,
 ): List<FlavorDimension> =
     if (expanded) ExtendedRateDimensions
-    else ExtendedRateDimensions.filter { (flavors[it] ?: 0) > 0 }
+    else ExtendedRateDimensions.filter { it in flavors }
 
 const val MaxScanPhotos = 4
 
@@ -142,6 +142,7 @@ data class AddTeaForm(
     // is not stored locally or republished), so it is intentionally absent from toTea()/toForm().
     val sourceText: String = "",
     val generated: TeaNames = TeaNames(),
+    val reviewedPackMg: Long? = null,
 ) {
     // P1-2 (#132): a sample is valid with ≥1 non-blank name in ANY locale — ru is no longer required.
     val isValid: Boolean get() = listOf(nameRu, nameEn, pinyin, nameZh).any { it.isNotBlank() }
@@ -180,7 +181,6 @@ fun PurchaseLocation.toDraft(): PurchaseDraft = when (this) {
 
 fun AddTeaForm.toTea(): Tea {
     val flavorScores = flavors
-        .filterValues { it > 0 }
         .map { (dimension, intensity) -> FlavorScore(dimension, intensity) }
     return Tea(
         id = "user-${UUID.randomUUID()}",
@@ -203,6 +203,7 @@ fun AddTeaForm.toTea(): Tea {
         grade = grade.trim().ifBlank { null },
         purchaseLocations = purchases.mapNotNull { it.toLocation() },
         catalogTeaId = catalogTeaId,
+        inventory = com.macsia.teatiers.domain.model.Inventory(initialMg = reviewedPackMg),
     )
 }
 

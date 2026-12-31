@@ -76,8 +76,14 @@ fun BoardsScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: BoardsViewModel = hiltViewModel(),
+    collection: com.macsia.teatiers.viewmodel.MyTeasViewModel = hiltViewModel(),
+    openTea: (String, Boolean) -> Unit = { _, _ -> },
+    addTea: (String) -> Unit = {},
 ) {
+    val today by collection.today.collectAsStateWithLifecycle()
+    val collectionFailed by collection.teasFailed.collectAsStateWithLifecycle()
     val boards by viewModel.boards.collectAsStateWithLifecycle()
+    val failed by viewModel.readFailed.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val showIntro by viewModel.showIntro.collectAsStateWithLifecycle()
     val hasSampleBoards by viewModel.hasSampleBoards.collectAsStateWithLifecycle()
@@ -126,12 +132,14 @@ fun BoardsScreen(
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     ) { innerPadding ->
-        if (loading && boards.isEmpty()) {
+        if (failed && boards.isEmpty()) {
+            ReadFailure(viewModel::retryReads, Modifier.padding(innerPadding))
+        } else if (loading && boards.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(innerPadding),
                 contentAlignment = Alignment.Center,
             ) { CircularProgressIndicator() }
-        } else if (boards.isEmpty()) {
+        } else if (boards.isEmpty() && today.size == 0 && !collectionFailed) {
             EmptyBoards(
                 onCreate = { showCreateDialog = true },
                 modifier = Modifier.fillMaxSize().padding(innerPadding),
@@ -142,6 +150,15 @@ fun BoardsScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (failed || collectionFailed) item { ReadFailure(viewModel::retryReads) }
+                if (!failed && !collectionFailed && (today.size > 0 || boards.isNotEmpty())) {
+                    item(key = "daily") {
+                        TodayCard(today, boards, openTea, addTea) { group, order ->
+                            collection.showGroup(group, order)
+                            onOpenMyTeas()
+                        }
+                    }
+                }
                 if (showIntro) {
                     item(key = "intro") {
                         IntroCard(onDismiss = viewModel::dismissIntro, onRestore = onOpenSettings)

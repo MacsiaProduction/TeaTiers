@@ -28,6 +28,9 @@ class BoardsViewModel @Inject constructor(
     enrichmentManager: TeaEnrichmentManager,
 ) : ViewModel() {
 
+    val readFailed get() = repository.boardsFailed
+    fun retryReads() = repository.retryReads()
+
     private val eventHost = UiEventHost()
     val events get() = eventHost.events
 

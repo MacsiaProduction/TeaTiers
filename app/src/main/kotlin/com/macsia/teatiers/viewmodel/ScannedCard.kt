@@ -93,6 +93,7 @@ data class ScannedCard(
             vendor = vendor.trim(),
             product = variety.trim(),
             notes = notes,
+            reviewedPackMg = if (ready) packMilligrams(weight) else null,
             origin = origin.trim(),
             catalogTeaId = form.catalogTeaId?.takeIf {
                 label == listOf(form.nameRu, form.nameEn, form.pinyin, form.nameZh).firstOrNull(String::isNotBlank)?.trim()
@@ -234,7 +235,15 @@ fun ScanUiState.Review.card(form: AddTeaForm): ScannedCard {
     )
 }
 
+internal fun packMilligrams(text: String): Long? {
+    val grams = Regex("""([0-9]+(?:[.,][0-9]{1,3})?)\s*(?:гр?\.?|g|克)""", RegexOption.IGNORE_CASE)
+        .matchEntire(text.trim())?.groupValues?.get(1) ?: return null
+    return runCatching { com.macsia.teatiers.domain.model.parseUnits(grams, 3) }
+        .getOrNull()?.takeIf { it > 0 }
+}
+
 private fun sameWeight(a: String, b: String): Boolean {
+    packMilligrams(a)?.let { return it == packMilligrams(b) }
     fun grams(value: String) = value.trim().lowercase().replace(Regex("""\s*(?:гр?\.?|g|克)$"""), "")
     return grams(a) == grams(b)
 }

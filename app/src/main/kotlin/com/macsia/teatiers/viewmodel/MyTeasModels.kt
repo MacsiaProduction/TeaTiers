@@ -4,6 +4,7 @@ import com.macsia.teatiers.data.repository.levenshtein
 import com.macsia.teatiers.domain.model.Board
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaType
+import com.macsia.teatiers.domain.model.Tasting
 import com.macsia.teatiers.domain.model.averageRating
 import java.text.Collator
 import java.util.Locale
@@ -141,19 +142,27 @@ private fun Tea.journalFields(): Sequence<String> = sequence {
     }
 }
 
-/** Show the portion that explains a hit, even for an old entry deep in the journal. */
-internal fun Tea.journalExcerpt(query: String): String? {
-    val words = query.trim().noteKey().split(Whitespace).filter { it.length >= 2 }
-    if (words.isEmpty()) return null
-    for (field in journalFields()) {
+internal data class JournalMatch(val excerpt: String, val entry: Tasting?, val full: String)
+
+/** Keep the actual source with the excerpt. A hit can be older than the three visible entries. */
+internal fun Tea.journalMatches(query: String): List<JournalMatch> {
+    val words = query.trim().noteKey().split(Whitespace).filter { it.length >= 2 || it.any { c -> c in '一'..'鿿' } }
+    if (words.isEmpty()) return emptyList()
+    fun match(field: String, entry: Tasting?): JournalMatch? {
         val text = field.trim().replace(Whitespace, " ")
         val key = text.noteKey()
-        val match = words.firstNotNullOfOrNull { word -> key.indexOf(word).takeIf { it >= 0 } } ?: continue
-        val start = (match - 20).coerceIn(0, text.length)
+        val index = words.firstNotNullOfOrNull { word -> key.indexOf(word).takeIf { it >= 0 } } ?: return null
+        val start = (index - 20).coerceIn(0, text.length)
         val end = (start + 100).coerceAtMost(text.length)
-        return (if (start > 0) "…" else "") + text.substring(start, end) + (if (end < text.length) "…" else "")
+        val excerpt = (if (start > 0) "…" else "") + text.substring(start, end) + (if (end < text.length) "…" else "")
+        return JournalMatch(excerpt, entry, field)
     }
-    return null
+    return buildList {
+        notes?.let { match(it, null)?.let(::add) }
+        tastings.forEach { entry ->
+            (match(entry.note, entry) ?: match(entry.brewing, entry))?.let(::add)
+        }
+    }
 }
 
 private val Whitespace = Regex("\\s+")

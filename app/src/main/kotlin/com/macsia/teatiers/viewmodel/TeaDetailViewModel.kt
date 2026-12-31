@@ -12,12 +12,14 @@ import com.macsia.teatiers.domain.model.CatalogImage
 import com.macsia.teatiers.domain.model.CatalogTeaDetail
 import com.macsia.teatiers.domain.model.FlavorScore
 import com.macsia.teatiers.domain.model.Inventory
-import com.macsia.teatiers.domain.model.StockUse
+import com.macsia.teatiers.domain.model.newPack
 import com.macsia.teatiers.domain.model.Tasting
 import com.macsia.teatiers.domain.model.Tea
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -32,6 +34,7 @@ import javax.inject.Inject
 /** Load state for the detail screen, so it can show a spinner / "not found" instead of a blank screen. */
 sealed interface TeaDetailUiState {
     data object Loading : TeaDetailUiState
+    data object ReadError : TeaDetailUiState
     data object NotFound : TeaDetailUiState
     data class Loaded(val tea: Tea) : TeaDetailUiState
 }
@@ -51,13 +54,19 @@ class TeaDetailViewModel @Inject constructor(
     private val eventHost = UiEventHost()
     val events get() = eventHost.events
 
+    private val retry = MutableStateFlow(0)
+    fun retryRead() { retry.value++ }
+
     private val teaId = MutableStateFlow<String?>(null)
+
+    suspend fun repurchase(source: Tea, boardId: String, stock: Inventory): String =
+        checkNotNull(repository.addTea(boardId, source.newPack(stock), null, forceNew = true)).teaId
 
     suspend fun saveStock(id: String, stock: Inventory) =
         repository.updateStock(id, stock)
 
-    suspend fun saveTasting(id: String, tasting: Tasting, editing: Boolean, use: StockUse?) =
-        repository.recordTasting(id, tasting, editing, use)
+    suspend fun saveTasting(id: String, tasting: Tasting, editing: Boolean) =
+        repository.recordTasting(id, tasting, editing)
 
     suspend fun removeTasting(id: String, entry: String) = repository.removeTasting(id, entry)
 
@@ -87,13 +96,16 @@ class TeaDetailViewModel @Inject constructor(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val uiState: StateFlow<TeaDetailUiState> = teaId
+    val uiState: StateFlow<TeaDetailUiState> = combine(teaId, retry) { id, _ -> id }
         .flatMapLatest { id ->
             if (id == null) {
                 flowOf(TeaDetailUiState.Loading)
             } else {
-                repository.observeTea(id).map { tea ->
+                repository.observeTea(id).map<Tea?, TeaDetailUiState> { tea ->
                     tea?.let(TeaDetailUiState::Loaded) ?: TeaDetailUiState.NotFound
+                }.catch { error ->
+                    if (error !is Exception || error is kotlinx.coroutines.CancellationException) throw error
+                    emit(TeaDetailUiState.ReadError)
                 }
             }
         }

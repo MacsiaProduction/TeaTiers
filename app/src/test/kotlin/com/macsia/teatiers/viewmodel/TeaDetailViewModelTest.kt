@@ -102,6 +102,20 @@ class TeaDetailViewModelTest {
     }
 
     @Test
+    fun readErrorIsNotMissingAndRetryLoadsSameTea() = runTest {
+        every { repository.observeTea("t1") } returns kotlinx.coroutines.flow.flow { error("read failed") }
+        val vm = TeaDetailViewModel(repository, catalog, enrichmentManager)
+        vm.bind("t1")
+        backgroundScope.launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+        assertEquals(TeaDetailUiState.ReadError, vm.uiState.value)
+        every { repository.observeTea("t1") } returns MutableStateFlow(tea(catalogTeaId = null))
+        vm.retryRead()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value is TeaDetailUiState.Loaded)
+    }
+
+    @Test
     fun `uiState resolves to NotFound when the tea is missing`() = runTest {
         every { repository.observeTea("gone") } returns MutableStateFlow(null)
         val vm = TeaDetailViewModel(repository, catalog, enrichmentManager)

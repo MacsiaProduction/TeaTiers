@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test
 class AddTeaModelsTest {
 
     @Test
-    fun `toTea trims names, drops blanks, and filters zero-intensity flavors`() {
+    fun `toTea trims names, drops blanks, and keeps explicit zero-intensity flavors`() {
         val form = AddTeaForm(
             nameRu = "  Да Хун Пао  ",
             nameEn = "   ",
@@ -39,8 +39,8 @@ class AddTeaModelsTest {
         assertEquals("Уишань", tea.origin)
         assertNull(tea.notes)
         assertEquals(TeaType.OOLONG, tea.type)
-        assertEquals(listOf(FlavorDimension.ROASTED, FlavorDimension.FLORAL), tea.flavor.map { it.dimension })
-        assertEquals(listOf(5, 2), tea.flavor.map { it.intensity })
+        assertEquals(listOf(FlavorDimension.ROASTED, FlavorDimension.SWEETNESS, FlavorDimension.FLORAL), tea.flavor.map { it.dimension })
+        assertEquals(listOf(5, 0, 2), tea.flavor.map { it.intensity })
         assertTrue(tea.id.startsWith("user-"))
         assertTrue(tea.purchaseLocations.isEmpty())
     }
@@ -167,11 +167,11 @@ class AddTeaModelsTest {
         val flavors = mapOf(
             FlavorDimension.SWEETNESS to 4, // quick — never part of the extended list
             FlavorDimension.SMOKY to 3, // extended + rated => stays visible when collapsed
-            FlavorDimension.UMAMI to 0, // extended + zero => hidden when collapsed
+            FlavorDimension.UMAMI to 0, // extended + explicit zero
         )
 
         val collapsed = visibleExtendedDimensions(flavors, expanded = false)
-        assertEquals(listOf(FlavorDimension.SMOKY), collapsed)
+        assertEquals(ExtendedRateDimensions.filter { it in flavors }, collapsed)
 
         val expanded = visibleExtendedDimensions(flavors, expanded = true)
         assertEquals(ExtendedRateDimensions, expanded)

@@ -5,7 +5,6 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
-import com.macsia.teatiers.domain.model.StockUse
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -357,13 +356,6 @@ abstract class TeaDao {
     @Insert
     abstract suspend fun insertTastings(entries: List<TastingEntity>)
 
-    @Transaction
-    open suspend fun recordWithStock(entry: TastingEntity, use: StockUse) {
-        val stock = use.applyTo(checkNotNull(loadTeaRow(entry.teaId)).inventory())
-        check(updateStock(entry.teaId, stock.status?.name, stock.initialMg, stock.remainingMg, stock.paidKopecks) == 1)
-        insertTastings(listOf(entry))
-    }
-
     /** Capture the delete/undo payload in the same transaction as the cascade. */
     @Transaction
     open suspend fun takeTea(teaId: String): Pair<TeaWithChildren, List<PlacementEntity>>? {
@@ -380,8 +372,8 @@ abstract class TeaDao {
         "paidKopecks=:paid WHERE id=:teaId")
     abstract suspend fun updateStock(teaId: String, status: String?, initial: Long?, remaining: Long?, paid: Long?): Int
 
-    @Query("UPDATE tastings SET rating=:rating, brewing=:brewing, note=:note WHERE id=:id AND teaId=:teaId")
-    abstract suspend fun editTasting(teaId: String, id: String, rating: Int, brewing: String, note: String): Int
+    @Query("UPDATE tastings SET tastedAt=:tastedAt, rating=:rating, brewing=:brewing, note=:note WHERE id=:id AND teaId=:teaId")
+    abstract suspend fun editTasting(teaId: String, id: String, tastedAt: Long, rating: Int, brewing: String, note: String): Int
 
     @Query("DELETE FROM tastings WHERE id=:id AND teaId=:teaId")
     abstract suspend fun removeTasting(teaId: String, id: String): Int

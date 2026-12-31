@@ -64,7 +64,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.macsia.teatiers.R
-import com.macsia.teatiers.viewmodel.journalExcerpt
+import com.macsia.teatiers.viewmodel.journalMatches
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaType
 import com.macsia.teatiers.ui.components.EnrichmentStatus
@@ -90,8 +92,10 @@ fun MyTeasScreen(
     viewModel: MyTeasViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var statistics by remember { mutableStateOf(false) }
-    if (statistics) StatisticsDialog(state.stats) { statistics = false }
+    val failed by viewModel.teasFailed.collectAsStateWithLifecycle()
+    val boardsFailed by viewModel.boardsFailed.collectAsStateWithLifecycle()
+    var statistics by rememberSaveable { mutableStateOf(false) }
+    if (statistics) StatisticsDialog(state.stats, { statistics = false }) { viewModel.showGroup(it) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -140,12 +144,23 @@ fun MyTeasScreen(
             )
         },
     ) { innerPadding ->
-        CollectionList(
-            onFilters = viewModel::setFilters, reset = viewModel::resetSearch,
-            state = state, onQuery = viewModel::setQuery, onAll = viewModel::clearTypeFilter,
-            onType = viewModel::toggleType, onUnplaced = viewModel::toggleUnplaced, onOpenTea = onOpenTea,
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-        )
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            if (failed || boardsFailed) ReadFailure(viewModel::retryReads)
+            if (!failed || !state.collectionEmpty) CollectionList(
+                onFilters = viewModel::setFilters, reset = viewModel::resetSearch,
+                state = state, onQuery = viewModel::setQuery, onAll = viewModel::clearTypeFilter,
+                onType = viewModel::toggleType, onUnplaced = viewModel::toggleUnplaced, onOpenTea = onOpenTea,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ReadFailure(retry: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().padding(16.dp)) {
+        Text(stringResource(R.string.collection_read_error), color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = retry) { Text(stringResource(R.string.collection_retry)) }
     }
 }
 
@@ -290,6 +305,31 @@ internal fun MyTeaRow(
     query: String = "",
     sort: MyTeasSortOption = MyTeasSortOption.NAME,
 ) {
+    val hits = remember(tea, query) { tea.journalMatches(query) }
+    var reading by rememberSaveable(tea.id, query) { mutableStateOf(false) }
+    if (reading && hits.isNotEmpty()) AlertDialog(
+        onDismissRequest = { reading = false },
+        title = { Text(tea.displayName) },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(hits) { hit ->
+                    val entry = hit.entry
+                    if (entry == null) {
+                        Text(stringResource(R.string.detail_notes_title), style = MaterialTheme.typography.titleSmall)
+                        Text(hit.full)
+                    } else {
+                        Text(tastingDate(entry.tastedAt), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.journal_short, entry.rating), color = MaterialTheme.colorScheme.primary)
+                        if (entry.brewing.isNotBlank()) Text(entry.brewing)
+                        if (entry.note.isNotBlank()) Text(entry.note)
+                    }
+                    HorizontalDivider()
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { reading = false; onClick() }) { Text(stringResource(R.string.open_sample)) } },
+        dismissButton = { TextButton(onClick = { reading = false }) { Text(stringResource(R.string.stats_close)) } },
+    )
     Surface(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
@@ -321,9 +361,12 @@ internal fun MyTeaRow(
                     Text(tea.sampleIdentity, style = MaterialTheme.typography.bodySmall,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                remember(tea, query) { tea.journalExcerpt(query) }?.let {
-                    Text(stringResource(R.string.journal_excerpt, it), style = MaterialTheme.typography.bodyMedium,
+                hits.firstOrNull()?.let { hit ->
+                    Text(stringResource(R.string.journal_excerpt, hit.excerpt), style = MaterialTheme.typography.bodyMedium,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { reading = true }) {
+                        Text(stringResource(R.string.journal_read, hits.size))
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 FlowRow(

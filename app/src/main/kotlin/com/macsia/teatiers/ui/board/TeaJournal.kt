@@ -13,13 +13,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.macsia.teatiers.R
 import com.macsia.teatiers.domain.model.Inventory
-import com.macsia.teatiers.domain.model.StockUse
+import com.macsia.teatiers.domain.model.editPurchase
 import com.macsia.teatiers.domain.model.latestRecipe
 import com.macsia.teatiers.domain.model.Tasting
 import com.macsia.teatiers.domain.model.Tea
 import com.macsia.teatiers.domain.model.TeaStatus
 import com.macsia.teatiers.domain.model.parseUnits
 import com.macsia.teatiers.domain.model.units
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.os.SystemClock
+import androidx.compose.ui.platform.LocalContext
+import com.macsia.teatiers.domain.model.labelRecipe
+import com.macsia.teatiers.domain.model.brewSeconds
+import java.util.Calendar
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
@@ -30,11 +37,13 @@ import kotlinx.coroutines.launch
 internal fun TeaJournal(
     tea: Tea,
     saveStock: suspend (String, Inventory) -> Unit,
-    saveTasting: suspend (String, Tasting, Boolean, StockUse?) -> Unit,
+    saveTasting: suspend (String, Tasting, Boolean) -> Unit,
     removeTasting: suspend (String, String) -> Unit,
+    startBrewing: Boolean = false,
+    onRepurchase: () -> Unit = {},
 ) {
     var stockOpen by rememberSaveable(tea.id) { mutableStateOf(false) }
-    var editing by rememberSaveable(tea.id) { mutableStateOf<String?>(null) }
+    var editing by rememberSaveable(tea.id) { mutableStateOf<String?>(if (startBrewing) "" else null) }
     var expanded by rememberSaveable(tea.id) { mutableStateOf(false) }
     val stock = tea.inventory
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -42,8 +51,11 @@ internal fun TeaJournal(
         if (stock != Inventory()) {
             StockSummary(stock)
         }
-        OutlinedButton(onClick = { stockOpen = true }) {
-            Text(stringResource(if (stock == Inventory()) R.string.stock_set else R.string.stock_edit))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = { stockOpen = true }) {
+                Text(stringResource(if (stock == Inventory()) R.string.stock_set else R.string.stock_edit))
+            }
+            TextButton(onClick = onRepurchase) { Text(stringResource(R.string.buy_again)) }
         }
         HorizontalDivider(Modifier.padding(vertical = 6.dp))
         Text(stringResource(R.string.journal_title, tea.tastings.size), style = MaterialTheme.typography.titleMedium)
@@ -55,7 +67,7 @@ internal fun TeaJournal(
             OutlinedCard(onClick = { editing = entry.id }, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(date(entry.tastedAt), style = MaterialTheme.typography.labelLarge)
+                        Text(tastingDate(entry.tastedAt), style = MaterialTheme.typography.labelLarge)
                         Text(stringResource(R.string.journal_short, entry.rating), style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary)
                     }
@@ -73,21 +85,20 @@ internal fun TeaJournal(
         val entry = tea.tastings.find { it.id == id }
         if (id.isEmpty() || entry != null) key(id) {
             TastingEditor(entry, { editing = null }, { removeTasting(tea.id, id) },
-                stock.remainingMg, tea.latestRecipe()) { tasting, use ->
-                saveTasting(tea.id, tasting, entry != null, use)
+                tea.latestRecipe(), tea.labelRecipe()) { tasting ->
+                saveTasting(tea.id, tasting, entry != null)
             }
         }
     }
 }
 
-private fun date(time: Long): String =
+internal fun tastingDate(time: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(time))
 
 @Composable
 private fun StockSummary(stock: Inventory) {
     val parts = listOfNotNull(
         stock.status?.let { stringResource(it.label) },
-        stock.remainingMg?.let { stringResource(R.string.stock_left, it.units(3)) },
         stock.initialMg?.let { stringResource(R.string.stock_pack, it.units(3)) },
     )
     if (parts.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -98,41 +109,30 @@ private fun StockSummary(stock: Inventory) {
 }
 
 @Composable
-internal fun StockEditor(stock: Inventory, close: () -> Unit, save: suspend (Inventory) -> Unit) {
+internal fun StockEditor(stock: Inventory, close: () -> Unit, newPack: Boolean = false, save: suspend (Inventory) -> Unit) {
     var status by rememberSaveable { mutableStateOf(stock.status) }
     var initial by rememberSaveable { mutableStateOf(stock.initialMg?.units(3).orEmpty()) }
-    var left by rememberSaveable { mutableStateOf(stock.remainingMg?.units(3).orEmpty()) }
     var paid by rememberSaveable { mutableStateOf(stock.paidKopecks?.units(2).orEmpty()) }
     val value = runCatching {
-        Inventory(status, parseUnits(initial, 3), if (status == TeaStatus.FINISHED) 0L else parseUnits(left, 3),
-            parseUnits(paid, 2))
+        stock.editPurchase(status, parseUnits(initial, 3), parseUnits(paid, 2))
     }.getOrNull()
     val changed = status != stock.status || initial != stock.initialMg?.units(3).orEmpty() ||
-        left != stock.remainingMg?.units(3).orEmpty() || paid != stock.paidKopecks?.units(2).orEmpty()
-    JournalDialog(R.string.stock_title, value != null, close, { save(requireNotNull(value)) }, dirty = changed) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        paid != stock.paidKopecks?.units(2).orEmpty()
+    JournalDialog(if (newPack) R.string.buy_again else R.string.stock_title, value != null, close,
+        { save(requireNotNull(value)) }, dirty = changed) {
+        if (newPack) Text(stringResource(R.string.pack_help))
+        if (!newPack) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             TeaStatus.entries.forEach { option ->
                 FilterChip(selected = status == option, onClick = {
                     status = if (option == status) null else option
-                    if (status == TeaStatus.AVAILABLE && left == "0") left = ""
                 }, label = { Text(stringResource(option.label)) })
             }
         }
         AmountField(initial, R.string.stock_initial) { initial = it }
-        if (status != TeaStatus.FINISHED) {
-            AmountField(left, R.string.stock_remaining) { left = it }
-            val pack = runCatching { parseUnits(initial, 3) }.getOrNull()
-            if (left.isBlank() && pack != null && pack > 0 && status != TeaStatus.WANTED) {
-                TextButton(onClick = { left = initial; status = TeaStatus.AVAILABLE }) {
-                    Text(stringResource(R.string.stock_full, pack.units(3)))
-                }
-            }
-        } else Text(stringResource(R.string.stock_zero))
         AmountField(paid, R.string.stock_price) { paid = it }
         if (value == null) {
             Text(stringResource(when (status) {
                 TeaStatus.WANTED -> R.string.stock_wanted_error
-                TeaStatus.AVAILABLE -> R.string.stock_available_error
                 else -> R.string.stock_invalid
             }), color = MaterialTheme.colorScheme.error)
         }
@@ -152,16 +152,12 @@ internal fun TastingEditor(
     entry: Tasting?,
     close: () -> Unit,
     remove: suspend () -> Unit,
-    remainingMg: Long? = null,
     previousRecipe: String? = null,
-    save: suspend (Tasting, StockUse?) -> Unit,
+    labelRecipe: String? = null,
+    save: suspend (Tasting) -> Unit,
 ) {
-    var used by rememberSaveable { mutableStateOf("") }
-    val balance = remainingMg?.takeIf { entry == null && it > 0 }
-    val portion = runCatching {
-        parseUnits(used, 3)?.let { StockUse(requireNotNull(balance), it) }
-    }.getOrNull()
-    val invalidUse = used.isNotBlank() && portion == null
+    var selectedTime by rememberSaveable { mutableStateOf(entry?.tastedAt) }
+    val future = selectedTime?.let { it > System.currentTimeMillis() && it != entry?.tastedAt } == true
     var stars by rememberSaveable { mutableIntStateOf(entry?.rating ?: 0) }
     var brewing by rememberSaveable { mutableStateOf(entry?.brewing.orEmpty()) }
     var note by rememberSaveable { mutableStateOf(entry?.note.orEmpty()) }
@@ -172,13 +168,13 @@ internal fun TastingEditor(
         }
         return
     }
-    val dirty = stars != (entry?.rating ?: 0) || brewing != entry?.brewing.orEmpty() ||
-        note != entry?.note.orEmpty() || used.isNotBlank()
-    JournalDialog(if (entry == null) R.string.journal_add else R.string.journal_edit, stars > 0 && !invalidUse, close, {
-        save(Tasting(entry?.id ?: UUID.randomUUID().toString(), entry?.tastedAt ?: System.currentTimeMillis(),
-            stars, brewing.trim(), note.trim()), portion)
+    val dirty = selectedTime != entry?.tastedAt || stars != (entry?.rating ?: 0) || brewing != entry?.brewing.orEmpty() ||
+        note != entry?.note.orEmpty()
+    JournalDialog(if (entry == null) R.string.journal_add else R.string.journal_edit, stars > 0 && !future, close, {
+        save(Tasting(entry?.id ?: UUID.randomUUID().toString(), selectedTime ?: System.currentTimeMillis(),
+            stars, brewing.trim(), note.trim()))
     }, dirty = dirty) {
-        entry?.let { Text(date(it.tastedAt)) }
+
         Text(stringResource(R.string.journal_rating))
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             for (i in 1..5) {
@@ -193,19 +189,14 @@ internal fun TastingEditor(
         if (entry == null && !previousRecipe.isNullOrBlank() && brewing.isEmpty()) {
             TextButton(onClick = { brewing = previousRecipe }) { Text(stringResource(R.string.journal_repeat)) }
         }
+        if (entry == null && !labelRecipe.isNullOrBlank() && brewing.isEmpty() && labelRecipe != previousRecipe) {
+            TextButton(onClick = { brewing = labelRecipe }) { Text(stringResource(R.string.brew_label)) }
+        }
+        if (entry == null) BrewTimer(brewing)
         OutlinedTextField(note, { if (it.length <= 4000) note = it }, minLines = 3, maxLines = 7,
             label = { Text(stringResource(R.string.journal_note)) }, modifier = Modifier.fillMaxWidth())
-        if (balance != null || invalidUse) {
-            AmountField(used, R.string.journal_used) { used = it }
-            val hint = when {
-                invalidUse -> stringResource(R.string.journal_bad_use, (balance ?: 0L).units(3))
-                portion == null -> stringResource(R.string.journal_available, (balance ?: 0L).units(3))
-                portion.afterMg == 0L -> stringResource(R.string.journal_finished)
-                else -> stringResource(R.string.journal_after, portion.afterMg.units(3))
-            }
-            Text(hint, style = MaterialTheme.typography.bodySmall,
-                color = if (invalidUse) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        TastingDate(selectedTime ?: System.currentTimeMillis()) { selectedTime = it }
+        if (future) Text(stringResource(R.string.brew_future), color = MaterialTheme.colorScheme.error)
         if (entry != null) TextButton(onClick = { deleting = true }) {
             Text(stringResource(R.string.journal_delete_action), color = MaterialTheme.colorScheme.error)
         }
@@ -258,4 +249,54 @@ private fun JournalDialog(
         },
         dismissButton = { TextButton(enabled = !busy, onClick = dismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
+}
+
+@Composable
+private fun TastingDate(time: Long, update: (Long) -> Unit) {
+    val context = LocalContext.current
+    TextButton(onClick = {
+        val calendar = Calendar.getInstance().apply { timeInMillis = time }
+        DatePickerDialog(context, { _, year, month, day ->
+            TimePickerDialog(context, { _, hour, minute ->
+                calendar.set(year, month, day, hour, minute, 0)
+                calendar.set(Calendar.MILLISECOND, 0)
+                update(calendar.timeInMillis)
+            }, calendar.get(Calendar.HOUR_OF_DAY), calendar.get(Calendar.MINUTE), true).show()
+        }, calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), calendar.get(Calendar.DAY_OF_MONTH)).apply {
+            datePicker.maxDate = System.currentTimeMillis()
+        }.show()
+    }) { Text(stringResource(R.string.brew_date, tastingDate(time))) }
+}
+
+@Composable
+private fun BrewTimer(recipe: String) {
+    var custom by rememberSaveable { mutableStateOf<String?>(null) }
+    val seconds = custom?.toIntOrNull() ?: if (custom == null) brewSeconds(recipe) ?: 180 else 0
+    var end by rememberSaveable { mutableLongStateOf(0) }
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(end) {
+        while (now < end) {
+            now = SystemClock.elapsedRealtime()
+            kotlinx.coroutines.delay(250)
+        }
+    }
+    val running = end > now
+    val left = if (running) ((end - now + 999) / 1000).toInt() else seconds
+    if (end > 0 && !running) Text(stringResource(R.string.brew_ready), color = MaterialTheme.colorScheme.primary)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(custom ?: seconds.toString(), { input ->
+            if (input.length <= 4 && input.all { it in '0'..'9' }) custom = input
+        }, label = { Text(stringResource(R.string.brew_time)) }, enabled = !running,
+            modifier = Modifier.width(128.dp), singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        OutlinedButton(enabled = running || seconds in 1..3600, onClick = {
+            now = SystemClock.elapsedRealtime()
+            end = if (running) 0 else now + seconds * 1000L
+        }) {
+            val clock = "${left / 60}:${(left % 60).toString().padStart(2, '0')}"
+            Text(stringResource(if (running) R.string.brew_stop else R.string.brew_start, clock))
+        }
+    }
+    if (seconds !in 1..3600) Text(stringResource(R.string.brew_range), color = MaterialTheme.colorScheme.error)
+    else Text(stringResource(R.string.brew_timer_hint), style = MaterialTheme.typography.bodySmall)
 }

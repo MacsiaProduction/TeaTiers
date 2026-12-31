@@ -13,7 +13,6 @@ import com.macsia.teatiers.data.db.PurchaseLocationEntity
 import com.macsia.teatiers.data.db.TastingEntity
 import com.macsia.teatiers.data.db.entity
 import com.macsia.teatiers.domain.model.Inventory
-import com.macsia.teatiers.domain.model.StockUse
 import com.macsia.teatiers.domain.model.Tasting
 import com.macsia.teatiers.data.db.TeaDao
 import com.macsia.teatiers.data.db.TeaMatchKeyRow
@@ -46,7 +45,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
@@ -166,69 +168,45 @@ class TeaBoardRepository @Inject constructor(
      */
     val boardsLoaded: StateFlow<Boolean> = _boardsLoaded.asStateFlow()
 
-    // Consecutive `boards` read failures. Reset on every healthy emission (the onEach below) so the
-    // retry budget counts a single failure *burst*, not lifetime failures — `boards` is Eagerly-collected
-    // once for the whole process, so retryWhen's built-in `attempt` would otherwise accumulate unrelated
-    // hiccups across the app's life and freeze the flow on the Nth ever. Single collector → plain var.
-    private var boardsReadFailures = 0
+    private val retry = MutableStateFlow(0)
+    private val _boardsFailed = MutableStateFlow(false)
+    private val _teasFailed = MutableStateFlow(false)
+    val boardsFailed = _boardsFailed.asStateFlow()
+    val teasFailed = _teasFailed.asStateFlow()
+
+    fun retryReads() = retry.update { it + 1 }
+
+    // Wait for an explicit retry after a sustained failure. Do not erase the last good
+    // snapshot or complete the eagerly shared boards flow. Count bursts per collector.
+    private fun <T> Flow<T>.recoverRead(failed: MutableStateFlow<Boolean>): Flow<T> = flow {
+        var failures = 0
+        emitAll(this@recoverRead.onEach {
+            failures = 0
+            failed.value = false
+        }.retryWhen { cause, _ ->
+            if (cause is kotlinx.coroutines.CancellationException || cause !is Exception) throw cause
+            if (failures++ < BOARDS_READ_MAX_RETRIES) {
+                delay(BOARDS_READ_RETRY_DELAY_MS)
+            } else {
+                val generation = retry.value
+                Log.e("TeaBoardRepository", "Collection read failed", cause)
+                failed.value = true
+                retry.first { it != generation }
+                failures = 0
+            }
+            true
+        })
+    }
 
     val boards: StateFlow<List<Board>> = dao.observeBoards()
         .map { rows -> rows.map(BoardWithChildren::toDomain) }
-        // A raw Room read error would otherwise propagate to this app-scope collector and, with no
-        // CoroutineExceptionHandler, reach the thread's default handler → app crash; and the StateFlow
-        // would stop updating, freezing every board screen.
-        // UX3-P2-6: a transient error used to hit the terminal catch below and freeze the flow at
-        // emptyList() for the whole process (a user with 10 boards would then see the empty home state
-        // — reads as data loss). Re-subscribe a few times with a short backoff first so a transient
-        // failure self-heals; only a sustained burst falls through to the empty-list fallback.
-        .onEach { boardsReadFailures = 0 } // a healthy emission re-arms the retry budget
-        .retryWhen { cause, _ ->
-            if (boardsReadFailures++ < BOARDS_READ_MAX_RETRIES) {
-                Log.w("TeaBoardRepository", "boards read failed (${boardsReadFailures} in a row), retrying", cause)
-                delay(BOARDS_READ_RETRY_DELAY_MS)
-                true
-            } else {
-                false
-            }
-        }
-        .catch { e ->
-            Log.e("TeaBoardRepository", "boards read failed permanently", e)
-            emit(emptyList())
-        }
+        .recoverRead(_boardsFailed)
         .onEach { _boardsLoaded.value = true }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    /**
-     * The user's whole tea collection across boards (decisions.md #27), as a cold Room flow —
-     * the "my teas" screen collects it while open. Unlike [boards] this has no synchronous
-     * reader, so it is not eagerly shared.
-     */
-    // Consecutive allTeas read failures, reset on a healthy emission — same rationale as
-    // [boardsReadFailures]: the built-in retryWhen `attempt` never resets after a recovered failure, so
-    // within one continuous collection three separate recovered hiccups would still exhaust the budget
-    // and freeze the list at empty. Only My Teas collects this, one collector at a time, so a plain var
-    // is safe (a fresh collection also resets it via the onEach below).
-    private var allTeasReadFailures = 0
-
     val allTeas: Flow<List<Tea>> = dao.observeAllTeas()
         .map { rows -> rows.map { it.toDomain() } }
-        // A transient Room error here would otherwise reach the My Teas collector with no
-        // CoroutineExceptionHandler (→ crash) and strand its loading spinner (final review); harden it
-        // exactly like [boards].
-        .onEach { allTeasReadFailures = 0 }
-        .retryWhen { cause, _ ->
-            if (allTeasReadFailures++ < BOARDS_READ_MAX_RETRIES) {
-                Log.w("TeaBoardRepository", "allTeas read failed ($allTeasReadFailures in a row), retrying", cause)
-                delay(BOARDS_READ_RETRY_DELAY_MS)
-                true
-            } else {
-                false
-            }
-        }
-        .catch { e ->
-            Log.e("TeaBoardRepository", "allTeas read failed permanently", e)
-            emit(emptyList())
-        }
+        .recoverRead(_teasFailed)
 
     init {
         scope.launch {
@@ -479,14 +457,11 @@ class TeaBoardRepository @Inject constructor(
         check(dao.updateStock(id, stock.status?.name, stock.initialMg, stock.remainingMg, stock.paidKopecks) == 1)
     }
 
-    suspend fun recordTasting(id: String, entry: Tasting, editing: Boolean, use: StockUse? = null) {
-        when {
-            editing -> {
-                require(use == null)
-                check(dao.editTasting(id, entry.id, entry.rating, entry.brewing, entry.note) == 1)
-            }
-            use != null -> dao.recordWithStock(entry.entity(id), use)
-            else -> dao.insertTastings(listOf(entry.entity(id)))
+    suspend fun recordTasting(id: String, entry: Tasting, editing: Boolean) {
+        if (editing) {
+            check(dao.editTasting(id, entry.id, entry.tastedAt, entry.rating, entry.brewing, entry.note) == 1)
+        } else {
+            dao.insertTastings(listOf(entry.entity(id)))
         }
     }
 

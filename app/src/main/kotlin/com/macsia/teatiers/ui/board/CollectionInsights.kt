@@ -1,7 +1,12 @@
 package com.macsia.teatiers.ui.board
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.macsia.teatiers.viewmodel.CollectionSlice
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.foundation.rememberScrollState
@@ -28,10 +33,9 @@ import java.util.Date
 import kotlin.math.roundToInt
 
 @Composable
-internal fun InventoryLine(tea: Tea, sort: MyTeasSortOption) {
+internal fun InventoryLine(tea: Tea, sort: MyTeasSortOption, showStatus: Boolean = true) {
     val items = listOfNotNull(
-        tea.inventory.status?.let { stringResource(it.label) },
-        tea.inventory.remainingMg?.let { stringResource(R.string.stock_amount, it.units(3)) },
+        if (showStatus) tea.inventory.status?.let { stringResource(it.label) } else null,
         tea.averageRating()?.let {
             val score = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }.format(it)
             stringResource(R.string.journal_average, score)
@@ -49,46 +53,80 @@ internal fun InventoryLine(tea: Tea, sort: MyTeasSortOption) {
 }
 
 @Composable
-internal fun StatsBody(stats: CollectionStats) {
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+internal fun StatsBody(stats: CollectionStats, select: (TeaFilters) -> Unit = {}) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         Text(stringResource(R.string.stats_samples, stats.size), style = MaterialTheme.typography.titleMedium)
         for (status in TeaStatus.entries + null) {
             val count = stats.statusCounts[status] ?: continue
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(stringResource(status?.label ?: R.string.stats_unknown), modifier = Modifier.weight(1f))
-                Text(count.toString(), style = MaterialTheme.typography.labelLarge)
+            val label = stringResource(status?.label ?: R.string.stats_unknown)
+            StatLink(stringResource(R.string.my_teas_count, label, count)) {
+                select(if (status == null) TeaFilters(slice = CollectionSlice.UNTAGGED) else TeaFilters(status))
             }
         }
         HorizontalDivider()
-        stats.remainingMg?.let { Text(stringResource(R.string.stats_balance, it.units(3))) }
-        stats.paidKopecks?.let { Text(stringResource(R.string.stats_paid, it.units(2), stats.priced, stats.size)) }
-        Text(stringResource(R.string.stats_tastings, stats.sessions, stats.rated))
+        stats.paidKopecks?.let {
+            StatLink(stringResource(R.string.stats_paid, it.units(2), stats.priced, stats.size)) {
+                select(TeaFilters(slice = CollectionSlice.PRICED))
+            }
+        }
+        StatLink(stringResource(R.string.stats_tastings, stats.sessions, stats.rated)) {
+            select(TeaFilters(tasting = TastingFilter.RATED))
+        }
         HorizontalDivider()
         Text(stringResource(R.string.stats_tastes), style = MaterialTheme.typography.titleMedium)
         if (stats.favoriteFlavors.isEmpty()) Text(stringResource(R.string.stats_empty))
         else {
-            Text(stringResource(R.string.stats_info, stats.favoriteCount), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.stats_flavor_help), style = MaterialTheme.typography.bodyMedium)
             stats.favoriteFlavors.forEach { (axis, count) ->
-                Text(stringResource(R.string.my_teas_count, stringResource(axis.labelRes), count))
-                LinearProgressIndicator(progress = { count.toFloat() / stats.favoriteCount }, modifier = Modifier.fillMaxWidth())
+                val measured = stats.measured.getValue(axis)
+                StatLink(stringResource(R.string.stats_flavor, stringResource(axis.labelRes), count, measured)) {
+                    select(TeaFilters(ranges = mapOf(axis to 3..5), tasting = TastingFilter.FAVORITES))
+                }
+                LinearProgressIndicator(progress = { count.toFloat() / measured }, modifier = Modifier.fillMaxWidth())
             }
         }
     }
 }
 
 @Composable
-internal fun StatisticsDialog(stats: CollectionStats, close: () -> Unit) {
+private fun StatLink(label: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 48.dp).padding(vertical = 6.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+    }
+}
+
+@Composable
+internal fun StatisticsDialog(stats: CollectionStats, close: () -> Unit, select: (TeaFilters) -> Unit) {
     AlertDialog(
         onDismissRequest = close,
         title = { Text(stringResource(R.string.stats_heading)) },
-        text = { StatsBody(stats) },
+        text = { StatsBody(stats) { select(it); close() } },
         confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.stats_close)) } },
     )
 }
 
+internal val FilterSaver = listSaver<TeaFilters, String>(
+    save = { filters ->
+        listOf(filters.status?.name.orEmpty(), filters.tasting?.name.orEmpty(), filters.slice?.name.orEmpty()) +
+            filters.ranges.flatMap { (axis, range) -> listOf(axis.name, range.first.toString(), range.last.toString()) }
+    },
+    restore = { parts ->
+        TeaFilters(
+            status = TeaStatus.entries.find { it.name == parts[0] },
+            tasting = TastingFilter.entries.find { it.name == parts[1] },
+            slice = CollectionSlice.entries.find { it.name == parts[2] },
+            ranges = parts.drop(3).chunked(3).associate { (name, min, max) ->
+                FlavorDimension.valueOf(name) to min.toInt()..max.toInt()
+            },
+        )
+    },
+)
+
 @Composable
 internal fun CollectionFilters(current: TeaFilters, close: () -> Unit, apply: (TeaFilters) -> Unit) {
-    var draft by remember { mutableStateOf(current) }
+    var draft by rememberSaveable(stateSaver = FilterSaver) { mutableStateOf(current) }
     AlertDialog(
         onDismissRequest = close,
         title = { Text(stringResource(R.string.filter_heading)) },
@@ -151,6 +189,7 @@ internal fun FilterBody(filters: TeaFilters, update: (TeaFilters) -> Unit) {
 }
 
 private val TastingFilter.label get() = when (this) {
+    TastingFilter.RATED -> R.string.stats_rated
     TastingFilter.UNRATED -> R.string.journal_unrated
     TastingFilter.FAVORITES -> R.string.journal_favorites
 }
@@ -159,6 +198,13 @@ private val TastingFilter.label get() = when (this) {
 internal fun ActiveFilters(filters: TeaFilters, update: (TeaFilters) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        filters.slice?.let { slice ->
+            val label = when (slice) {
+                CollectionSlice.PRICED -> R.string.stats_priced
+                CollectionSlice.UNTAGGED -> R.string.stats_unknown
+            }
+            RemoveFilter(stringResource(label)) { update(filters.copy(slice = null)) }
+        }
         filters.status?.let { status ->
             RemoveFilter(stringResource(status.label)) { update(filters.copy(status = null)) }
         }
