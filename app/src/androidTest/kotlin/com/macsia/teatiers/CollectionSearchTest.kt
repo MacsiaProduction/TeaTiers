@@ -77,6 +77,27 @@ class CollectionSearchTest {
     }
 
     @Test
+    fun shareAcceptsOnlyAnOzonProductAndDropsTracking() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("privateDrill") == "true")
+        val intent = Intent(Intent.ACTION_SEND).setPackage(context.packageName).setType("text/plain")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(Intent.EXTRA_TEXT, "Улун https://www.ozon.ru/product/123/?tracking=test")
+        check(intent.resolveActivity(context.packageManager)?.className == MainActivity::class.java.name)
+        val activity = instrumentation.startActivitySync(intent) as MainActivity
+        try {
+            awaitNode("canonical product") { it.text?.toString() == "https://www.ozon.ru/product/123/" }
+            click(context.getString(R.string.action_cancel))
+            instrumentation.runOnMainSync {
+                activity.startActivity(Intent(intent).putExtra(Intent.EXTRA_TEXT, "https://www.ozon.ru/my/orderlist"))
+            }
+            awaitNode("invalid link warning") { it.text?.toString() == context.getString(R.string.ozon_invalid) }
+            click(context.getString(android.R.string.ok))
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
+    @Test
     fun reviewPurchaseWithoutChangingLiveCollection() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("privateDrill") == "true")
         val activity = instrumentation.startActivitySync(
