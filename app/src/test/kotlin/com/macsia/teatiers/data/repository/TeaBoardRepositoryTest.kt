@@ -223,6 +223,24 @@ class TeaBoardRepositoryTest {
         }
 
     @Test
+    fun `stale editor preserves provenance and buy again`() = runTest(UnconfinedTestDispatcher()) {
+        val repository = repositoryWithSeed()
+        advanceUntilIdle()
+        val sample = tea("temp").copy(firstPackId = "green", receiptKey = "sample")
+        val id = checkNotNull(repository.addTea("b", sample, null)).teaId
+        repository.setReorder(id, true)
+        repository.updateTea(id, tea(id).copy(notes = "edited"))
+        val edited = checkNotNull(repository.tea(id))
+        assertEquals("green", edited.firstPackId)
+        assertEquals("sample", edited.receiptKey)
+        assertEquals("edited", edited.notes)
+        assertTrue(edited.buyAgain)
+        assertTrue(edited.purchaseLocations.isEmpty())
+        repository.setReorder(id, false)
+        assertTrue(repository.tea(id)?.buyAgain == false)
+    }
+
+    @Test
     fun `addTea places a brand-new tea in a known tier`() = runTest(UnconfinedTestDispatcher()) {
         val repository = repositoryWithSeed()
         advanceUntilIdle()

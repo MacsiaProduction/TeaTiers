@@ -330,7 +330,16 @@ abstract class TeaDao {
     @Query("DELETE FROM tea_flavors WHERE teaId = :teaId")
     abstract suspend fun deleteFlavorsFor(teaId: String)
 
-    @Query("DELETE FROM purchase_locations WHERE teaId = :teaId")
+    @Query("DELETE FROM purchase_locations WHERE teaId = :teaId AND kind = 'REORDER'")
+    abstract suspend fun clearReorder(teaId: String)
+
+    @Transaction
+    open suspend fun setReorder(teaId: String, enabled: Boolean) {
+        clearReorder(teaId)
+        if (enabled) insertPurchases(listOf(reorderRow(teaId)))
+    }
+
+    @Query("DELETE FROM purchase_locations WHERE teaId = :teaId AND kind NOT IN ('PACK','RECEIPT','REORDER')")
     abstract suspend fun deletePurchasesFor(teaId: String)
 
     // --- Full-database export / replace (decisions.md #26) -------------------------------------
@@ -625,7 +634,7 @@ abstract class TeaDao {
         deleteFlavorsFor(teaId)
         deletePurchasesFor(teaId)
         insertFlavors(flavors)
-        insertPurchases(purchases)
+        insertPurchases(purchases.filterNot { it.isPurchaseRecord() })
     }
 
     /**

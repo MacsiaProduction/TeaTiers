@@ -1,5 +1,7 @@
 package com.macsia.teatiers.data.repository
 
+import com.macsia.teatiers.data.db.isPurchaseRecord
+import com.macsia.teatiers.data.db.REORDER
 import com.macsia.teatiers.data.db.BoardEntity
 import com.macsia.teatiers.data.db.BoardWithChildren
 import com.macsia.teatiers.data.db.CatalogRefEntity
@@ -380,8 +382,12 @@ open class FakeTeaDao : TeaDao() {
         if (flavors.removeAll { it.teaId == teaId }) refresh()
     }
 
+    override suspend fun clearReorder(teaId: String) {
+        if (purchases.removeAll { it.teaId == teaId && it.kind == REORDER }) refresh()
+    }
+
     override suspend fun deletePurchasesFor(teaId: String) {
-        if (purchases.removeAll { it.teaId == teaId }) refresh()
+        if (purchases.removeAll { it.teaId == teaId && !it.isPurchaseRecord() }) refresh()
     }
 
     private fun updateTier(tierId: String, transform: (TierEntity) -> TierEntity) {

@@ -6,7 +6,7 @@ import com.macsia.teatiers.domain.model.FlavorScore
 import com.macsia.teatiers.domain.model.TeaStatus
 import com.macsia.teatiers.domain.model.averageRating
 
-enum class TastingFilter { UNRATED, FAVORITES, RATED }
+enum class TastingFilter { UNRATED, FAVORITES, RATED, REORDER }
 enum class CollectionSlice { PRICED, UNTAGGED }
 
 data class TeaFilters(
@@ -30,6 +30,7 @@ data class TeaFilters(
 
     private fun matchesTasting(tea: Tea) = when (tasting) {
         null -> true
+        TastingFilter.REORDER -> tea.buyAgain
         TastingFilter.RATED -> tea.tastings.isNotEmpty()
         TastingFilter.UNRATED -> tea.tastings.isEmpty()
         TastingFilter.FAVORITES -> tea.isFavorite()
@@ -76,6 +77,7 @@ data class DailySelection(
     val size: Int = 0,
     val ready: List<Tea> = emptyList(),
     val recent: List<Tea> = emptyList(),
+    val similar: Map<String, Tea> = emptyMap(),
 ) {
     val untried get() = ready.count { it.tastings.isEmpty() }
     fun options(selection: TastingFilter?): List<Tea> {
@@ -87,4 +89,26 @@ data class DailySelection(
 fun dailySelection(teas: List<Tea>) = DailySelection(
     teas.size, teas.filter { it.inventory.status == TeaStatus.AVAILABLE },
     teas.filter { it.createdAtEpochMs != null }.sortedByDescending { it.createdAtEpochMs }.take(3),
+    similar = similarToFavorites(teas),
 )
+
+// Recommend untried packs only. Missing scores never count as a measured zero.
+private fun similarToFavorites(teas: List<Tea>): Map<String, Tea> {
+    val loved = teas.filter { it.isFavorite() || it.buyAgain }
+    if (loved.isEmpty()) return emptyMap()
+    return buildMap {
+        for (tea in teas) {
+            if (tea.inventory.status != TeaStatus.AVAILABLE || tea.tastings.isNotEmpty() || tea.buyAgain) continue
+            val scores = tea.flavor.associate { it.dimension to it.intensity }
+            val match = loved.asSequence().filter { (it.firstPackId ?: it.id) != (tea.firstPackId ?: tea.id) }
+                .mapNotNull { favorite ->
+                    val differences = favorite.flavor.mapNotNull { score ->
+                        scores[score.dimension]?.let { kotlin.math.abs(it - score.intensity) }
+                    }
+                    if (differences.size >= 2 && differences.all { it <= 1 }) favorite to differences else null
+                }.sortedWith(compareByDescending<Pair<Tea, List<Int>>> { it.second.size }
+                    .thenBy { it.second.sum() }).firstOrNull()
+            if (match != null) put(tea.id, match.first)
+        }
+    }
+}

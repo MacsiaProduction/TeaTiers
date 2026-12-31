@@ -392,7 +392,7 @@ internal fun MyTeaRow(
 }
 
 @Composable
-private fun TeaThumb(uri: String?, fallbackType: TeaType) {
+internal fun TeaThumb(uri: String?, fallbackType: TeaType) {
     if (uri == null) {
         LiquorSwatch(type = fallbackType, size = ThumbSize)
     } else {

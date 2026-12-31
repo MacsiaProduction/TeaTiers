@@ -330,7 +330,7 @@
     <string name="scan_add_photo">+ Ещё фото этой упаковки (%1$d из %2$d)</string>
     <string name="scan_limit">До четырёх фото на чай. Выберите меньше снимков.</string>
     <string name="scan_failed">Не удалось обработать фото (%1$d). Проверьте карточку или попробуйте ещё раз.</string>
-    <string name="scan_check_weight">Единица массы неясна. Проверьте значение %1$s или очистите поле.</string>
+    <string name="scan_check_weight">Вес %1$s под вопросом. Подтвердите его или сохраните чай без веса.</string>
     <string name="scan_card_title">Карточка чая</string>
     <string name="scan_name_hint">Введите название по тексту с упаковки\n%1$s</string>
     <string name="scan_black_hint">В китайской классификации привычный чёрный чай называют красным.</string>
@@ -618,4 +618,26 @@
     <string name="open_sample">Открыть карточку</string>
     <string name="journal_read">Читать записи · %1$d</string>
     <string name="brew_range">Введите от 1 до 3600 секунд</string>
+    <string name="scan_save_without_weight">Сохранить без веса</string>
+    <string name="reorder">Купил бы ещё раз</string>
+    <string name="pack_current">Эта упаковка</string>
+    <string name="pack_collapse">Скрыть историю</string>
+    <string name="pack_history">Все упаковки (%1$d)</string>
+    <string name="pack_paid">%1$s ₽</string>
+    <string name="pack_rating">★ %1$.1f</string>
+    <string name="daily_similar">По вкусу похож на «%1$s»</string>
+    <string name="ozon_pending">Новые покупки · Ozon (%1$d)</string>
+    <string name="ozon_hint">Один товар показан один раз. Статус можно указать после добавления.</string>
+    <string name="ozon_shared">Чай из Ozon</string>
+    <string name="ozon_invalid">Поделитесь ссылкой на товар с ozon.ru</string>
+    <string name="ozon_retry">Обновить покупки Ozon</string>
+    <string name="ozon_match">Уже есть в коллекции</string>
+    <string name="ozon_more">Новая упаковка</string>
+    <string name="ozon_skip">Пропустить</string>
+    <string name="ozon_first">Для добавления чая нужна доска. Создайте её на главном экране.</string>
+    <string name="ozon_add">Добавить</string>
+    <string name="ozon_name">Название чая</string>
+    <string name="ozon_match_hint">Выберите чай для новой упаковки. Его оценки и заметки останутся у прежней.</string>
+    <string name="ozon_choose">Выберите доску</string>
+    <string name="ozon_same">Похожий чай уже есть. Купили ещё раз? Выберите «Новая упаковка».</string>
 </resources>

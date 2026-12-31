@@ -12,6 +12,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.macsia.teatiers.R
+import com.macsia.teatiers.domain.model.packHistory
+import com.macsia.teatiers.domain.model.averageRating
 import com.macsia.teatiers.domain.model.Inventory
 import com.macsia.teatiers.domain.model.editPurchase
 import com.macsia.teatiers.domain.model.latestRecipe
@@ -299,4 +301,32 @@ private fun BrewTimer(recipe: String) {
     }
     if (seconds !in 1..3600) Text(stringResource(R.string.brew_range), color = MaterialTheme.colorScheme.error)
     else Text(stringResource(R.string.brew_timer_hint), style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+internal fun PackHistory(tea: Tea, collection: List<Tea>, reorder: (Tea) -> Unit, open: (String) -> Unit) {
+    val packs = remember(tea, collection) { tea.packHistory(collection) }
+    var expanded by rememberSaveable(tea.id) { mutableStateOf(false) }
+    FilterChip(selected = tea.buyAgain, onClick = { reorder(tea) },
+        label = { Text(stringResource(R.string.reorder)) })
+    if (packs.size < 2) return
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(stringResource(if (expanded) R.string.pack_collapse else R.string.pack_history, packs.size))
+    }
+    if (expanded) packs.forEach { pack ->
+        val date = pack.createdAtEpochMs?.let(::tastingDate)
+        val info = listOfNotNull(
+            if (pack.id == tea.id) stringResource(R.string.pack_current) else null,
+            date, pack.inventory.paidKopecks?.let { stringResource(R.string.pack_paid, it.units(2)) },
+            pack.averageRating()?.let { stringResource(R.string.pack_rating, it) },
+            if (pack.buyAgain) stringResource(R.string.reorder) else null,
+        ).joinToString(" · ")
+        OutlinedCard(onClick = { open(pack.id) }, enabled = pack.id != tea.id, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text(pack.displayName)
+                if (info.isNotBlank()) Text(info, style = MaterialTheme.typography.bodyMedium)
+                pack.tastings.firstOrNull { it.note.isNotBlank() }?.let { Text(it.note, maxLines = 2) }
+            }
+        }
+    }
 }

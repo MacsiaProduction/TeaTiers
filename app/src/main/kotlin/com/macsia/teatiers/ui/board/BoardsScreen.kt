@@ -152,6 +152,7 @@ fun BoardsScreen(
             ) {
                 if (failed || collectionFailed) item { ReadFailure(viewModel::retryReads) }
                 if (!failed && !collectionFailed && (today.size > 0 || boards.isNotEmpty())) {
+                    item(key = "inbox") { PurchaseInbox() }
                     item(key = "daily") {
                         TodayCard(today, boards, openTea, addTea) { group, order ->
                             collection.showGroup(group, order)

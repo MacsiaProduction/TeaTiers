@@ -77,6 +77,36 @@ class CollectionSearchTest {
     }
 
     @Test
+    fun reviewPurchaseWithoutChangingLiveCollection() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("privateDrill") == "true")
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val saved = CountDownLatch(1)
+        val product = com.macsia.teatiers.domain.model.OzonProduct("Улун", "123")
+        try {
+            instrumentation.runOnMainSync {
+                activity.setContent {
+                    TeaTiersTheme {
+                        com.macsia.teatiers.ui.board.PurchaseDialog(
+                            product, false, listOf(com.macsia.teatiers.domain.model.Board(
+                                "b", "Чай", emptyList(), emptyMap(), emptyList(),
+                            )), emptyList(), false, false, {},
+                        ) { board, tea ->
+                            if (board == "b" && tea?.displayName == "Улун" && tea.receiptKey == product.key &&
+                                tea.inventory.status == null) saved.countDown()
+                        }
+                    }
+                }
+            }
+            click(context.getString(R.string.ozon_add))
+            check(saved.await(5, TimeUnit.SECONDS))
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
+    @Test
     fun journalAndStockDialogs() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("privateDrill") == "true")
         val activity = instrumentation.startActivitySync(

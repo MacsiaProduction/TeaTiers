@@ -44,6 +44,7 @@ class TeaDetailViewModelTest {
     fun setUp() {
         Dispatchers.setMain(mainDispatcher)
         every { repository.boards } returns MutableStateFlow(emptyList())
+        every { repository.allTeas } returns MutableStateFlow(emptyList())
     }
 
     @AfterEach

@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,7 @@ data class BackupSettings(
     val restored: Boolean = false,
 )
 
+private val handledProducts = stringSetPreferencesKey("handled_products")
 private val credential = stringPreferencesKey("backup_device")
 private val auto = booleanPreferencesKey("backup_auto")
 private val remoteAt = longPreferencesKey("backup_remote_at")
@@ -120,6 +122,18 @@ class ScheduledBackups @Inject constructor(
             it[auto] = enabled
         }
         if (enabled) jobs.schedule() else jobs.cancel()
+    }
+
+    suspend fun purchases() = withContext(Dispatchers.IO) {
+        val prefs = store.data.first()
+        val device = prefs[credential] ?: return@withContext emptyList()
+        val handled = prefs[handledProducts].orEmpty()
+        remote.purchases(keys.open(device)).distinctBy { it.key }.filterNot { it.key in handled }
+            .takeIf { store.data.first()[credential] == device }.orEmpty()
+    }
+
+    suspend fun dismissProduct(key: String) {
+        store.edit { it[handledProducts] = it[handledProducts].orEmpty() + key }
     }
 
     suspend fun history(): List<SnapshotInfo> = exclusive {

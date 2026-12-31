@@ -34,6 +34,9 @@ data class Tea(
     val createdAtEpochMs: Long? = null,
     val inventory: Inventory = Inventory(),
     val tastings: List<Tasting> = emptyList(),
+    val firstPackId: String? = null,
+    val buyAgain: Boolean = false,
+    val receiptKey: String? = null,
 ) {
 
     /** The vendor/product/year/batch/grade disambiguator line, "Vendor · Product · 2024 · …", or "". */

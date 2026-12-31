@@ -62,6 +62,22 @@ class TeaDetailViewModel @Inject constructor(
     suspend fun repurchase(source: Tea, boardId: String, stock: Inventory): String =
         checkNotNull(repository.addTea(boardId, source.newPack(stock), null, forceNew = true)).teaId
 
+    val collection = repository.allTeas.catch { error ->
+        if (error !is Exception || error is kotlinx.coroutines.CancellationException) throw error
+        eventHost.emit(ShowSnackbar(R.string.error_generic))
+    }
+
+    fun setReorder(tea: Tea) {
+        viewModelScope.launch {
+            try {
+                repository.setReorder(tea.id, !tea.buyAgain)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                eventHost.emit(ShowSnackbar(R.string.error_generic))
+            }
+        }
+    }
+
     suspend fun saveStock(id: String, stock: Inventory) =
         repository.updateStock(id, stock)
 

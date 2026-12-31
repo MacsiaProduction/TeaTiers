@@ -169,6 +169,13 @@ class Backups(unittest.TestCase):
         first, second, other = new_device(), new_device(), "x"*43
         data = archive("заметка 茶")
         expected = hashlib.sha256(data).hexdigest()
+        self.assertEqual(call("GET", "latest?ozon", first, 200), b"[]")
+        inbox = self.store.root / "ozon.json"
+        inbox.write_bytes(b'[{"title":"Tea","sku":null}]')
+        self.assertEqual(call("GET", "latest?ozon", first, 200), inbox.read_bytes())
+        call("GET", "latest?ozon", other, 401)
+        inbox.write_bytes(b" " * 65537)
+        call("GET", "latest?ozon", first, 503)
         call("GET", "latest", first, 404)
         result = json.loads(call("PUT", "latest", first, 201, data, expected))
         self.assertEqual([result], json.loads(call("GET", "latest?history", second, 200)))
@@ -180,6 +187,7 @@ class Backups(unittest.TestCase):
         call("GET", "latest", other, 401)
         call("DELETE", "device", first, 204)
         call("GET", "latest", first, 401)
+        call("GET", "latest?ozon", first, 401)
         call("PUT", "latest", first, 401, data, expected)
         self.assertEqual(data, call("GET", "latest", second, 200))
         with patch("time.time", return_value=4000000000):

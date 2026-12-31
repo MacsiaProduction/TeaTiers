@@ -189,6 +189,7 @@ internal fun FilterBody(filters: TeaFilters, update: (TeaFilters) -> Unit) {
 }
 
 private val TastingFilter.label get() = when (this) {
+    TastingFilter.REORDER -> R.string.reorder
     TastingFilter.RATED -> R.string.stats_rated
     TastingFilter.UNRATED -> R.string.journal_unrated
     TastingFilter.FAVORITES -> R.string.journal_favorites

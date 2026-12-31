@@ -21,6 +21,16 @@ private object PurchaseKindDb {
     const val TEXT = "TEXT"
 }
 
+// Purchase provenance and decisions travel with the sample through backup, undo and deletion.
+// They are never exposed to the free-text editor or rewritten on a stale form save.
+internal const val PACK = "PACK"
+internal const val REORDER = "REORDER"
+internal const val RECEIPT = "RECEIPT"
+internal fun PurchaseLocationEntity.isPurchaseRecord() = kind == PACK || kind == REORDER || kind == RECEIPT
+
+internal fun reorderRow(teaId: String) =
+    PurchaseLocationEntity("reorder:$teaId", teaId, 0, REORDER, null, "yes")
+
 // --- Entities -> domain -------------------------------------------------------------------
 
 fun BoardWithChildren.toDomain(): Board {
@@ -81,7 +91,10 @@ fun TeaWithChildren.toDomain(): Tea = Tea(
     harvestYear = tea.harvestYear,
     batch = tea.batch,
     grade = tea.grade,
-    purchaseLocations = purchases.sortedBy { it.position }.map { it.toDomain() },
+    firstPackId = purchases.firstOrNull { it.kind == PACK }?.value,
+    buyAgain = purchases.any { it.kind == REORDER },
+    receiptKey = purchases.firstOrNull { it.kind == RECEIPT }?.value,
+    purchaseLocations = purchases.filterNot { it.isPurchaseRecord() }.sortedBy { it.position }.map { it.toDomain() },
     photos = photos.sortedBy { it.position }.map { it.toDomain() },
     catalogTeaId = tea.catalogTeaId,
     enrichmentState = enrichmentStateFromDb(tea.enrichmentState),
@@ -161,7 +174,11 @@ fun Tea.toEntities(rowId: String = id, nowMs: Long = 0L): TeaEntities {
     val flavorRows = flavor.toFlavorEntities(rowId)
     val purchaseRows = purchaseLocations.mapIndexed { index, location ->
         location.toEntity(teaId = rowId, position = index)
-    }
+    } + listOfNotNull(
+        firstPackId?.let { PurchaseLocationEntity("pack:$rowId", rowId, 0, PACK, null, it) },
+        if (buyAgain) reorderRow(rowId) else null,
+        receiptKey?.let { PurchaseLocationEntity("receipt:$it", rowId, 0, RECEIPT, null, it) },
+    )
     val photoRows = photos.mapIndexed { index, photo ->
         photo.toEntity(teaId = rowId, position = index, fallbackCreatedAtMs = nowMs)
     }

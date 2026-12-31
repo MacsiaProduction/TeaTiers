@@ -67,7 +67,8 @@ internal fun ScannedCardDialog(
     var showText by rememberSaveable { mutableStateOf(false) }
     val transcript = review.text
     val showOrigin = card.chinese || card.origin.isNotBlank() || ScanField.ORIGIN in card.conflicts
-    val valid = card.ready && (batch.active == null || batch.photos.size == 1)
+    val saveCard = card.withoutUncertainWeight()
+    val valid = saveCard.ready && (batch.active == null || batch.photos.size == 1)
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.imePadding().padding(12.dp).widthIn(max = 680.dp).fillMaxWidth(),
@@ -241,11 +242,11 @@ internal fun ScannedCardDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = { onConfirm(card, false) }, modifier = Modifier.weight(1f), enabled = valid) {
+                    TextButton(onClick = { onConfirm(saveCard, false) }, modifier = Modifier.weight(1f), enabled = valid) {
                         Text(stringResource(R.string.scan_more))
                     }
-                    Button(onClick = { onConfirm(card, true) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), enabled = valid) {
-                        Text(stringResource(R.string.scan_save))
+                    Button(onClick = { onConfirm(saveCard, true) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), enabled = valid) {
+                        Text(stringResource(if (saveCard == card) R.string.scan_save else R.string.scan_save_without_weight))
                     }
                 }
             }

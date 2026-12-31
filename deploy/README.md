@@ -135,3 +135,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now teatiers-backup.time
 > **ponytail:** local same-disk dump only — guards against a bad migration / accidental drop / logical
 > corruption, **not** disk loss. Off-box copy (rsync to another host, or S3) is the upgrade path; wire it
 > when the enriched catalog is load-bearing.
+
+## Ozon purchase suggestions
+
+See [private purchase setup and limits](device_backup/PURCHASES.md).

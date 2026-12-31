@@ -28,7 +28,9 @@ internal fun TodayCard(
     if (filtersOpen) CollectionFilters(
         TeaFilters(tasting = mode, status = TeaStatus.AVAILABLE), { filtersOpen = false },
     ) { show(it, MyTeasSortOption.NAME) }
-    val options = remember(today, mode) { today.options(mode) }
+    val options = remember(today, mode) {
+        today.options(mode).sortedByDescending { it.id in today.similar }
+    }
     val tea = options.find { it.id == pick } ?: options.firstOrNull()
     if (choosing) BoardPickerDialog(
         title = stringResource(R.string.pack_where),
@@ -65,7 +67,12 @@ internal fun TodayCard(
                     }
                     if (tea == null) Text(stringResource(R.string.daily_none)) else {
                         TextButton(onClick = { openTea(tea.id, false) }) {
+                            TeaThumb(tea.photos.firstOrNull()?.uri, tea.type)
+                            Spacer(Modifier.width(10.dp))
                             Text(tea.displayName, style = MaterialTheme.typography.titleLarge)
+                        }
+                        today.similar[tea.id]?.let {
+                            Text(stringResource(R.string.daily_similar, it.displayName), style = MaterialTheme.typography.bodyMedium)
                         }
                         if (tea.sampleIdentity.isNotBlank()) Text(tea.sampleIdentity, style = MaterialTheme.typography.bodySmall)
                         if (tea.tastings.isNotEmpty()) InventoryLine(tea, MyTeasSortOption.LAST_TASTED, showStatus = false)

@@ -1,0 +1,13 @@
+[Unit]
+Description=Read tea purchases from an open order list on the private browser VM
+ConditionPathExists=/etc/teatiers/purchases.conf
+ConditionPathExists=!/var/lib/teatiers-purchases/paused
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/teatiers/purchases.conf
+StateDirectory=teatiers-purchases
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=13min
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/teatiers/ozon_sync.py --source ${SOURCE_VM} --destination ${DESTINATION_VM} --user ${BROWSER_USER} --reader ${READER} --pause-file /var/lib/teatiers-purchases/paused

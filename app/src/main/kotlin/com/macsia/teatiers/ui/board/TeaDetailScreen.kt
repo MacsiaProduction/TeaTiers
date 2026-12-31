@@ -181,6 +181,8 @@ fun TeaDetailScreen(
                     journal = {
                         TeaJournal(state.tea, viewModel::saveStock, viewModel::saveTasting,
                             viewModel::removeTasting, startBrewing) { buying = true }
+                        val collection by viewModel.collection.collectAsStateWithLifecycle(emptyList())
+                        PackHistory(state.tea, collection, viewModel::setReorder, openPack)
                     },
                     onUseReference = viewModel::useReferenceAsMyRating,
                     onRetryEnrichment = viewModel::retryEnrichment,

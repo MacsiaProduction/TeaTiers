@@ -59,6 +59,11 @@ class PrivateRestoreTest {
                 val dao = scratch.teaDao()
                 val sample = Tea(id = "sample", nameZh = "滇紅茶", type = TeaType.BLACK, notes = "Общая заметка")
                 dao.insertTeas(listOf(sample.toEntities().tea))
+                val records = sample.copy(firstPackId = "first", receiptKey = "synthetic").toEntities().purchases
+                dao.insertPurchases(records)
+                dao.setReorder(sample.id, true)
+                dao.deletePurchasesFor(sample.id)
+                check(runCatching { dao.insertPurchases(records) }.isFailure)
                 check(dao.updateStock(sample.id, "AVAILABLE", 150000, 50125, 100000) == 1)
                 val entries = listOf(
                     TastingEntity("a", sample.id, 100, 4, "90 °C", "Мёд"),
@@ -72,6 +77,8 @@ class PrivateRestoreTest {
                     check(dao.removeTasting("another", "b") == 0)
                     check(manager.importFrom(android.net.Uri.fromFile(file)) is BackupResult.Imported)
                     val tea = checkNotNull(dao.loadTea(sample.id)).toDomain()
+                    check(tea.buyAgain && tea.receiptKey == "synthetic" && tea.firstPackId == "first")
+                    check(tea.purchaseLocations.isEmpty())
                     check(tea.tastings.map { it.note } == listOf("Фрукты", "Мёд"))
                     check(tea.notes == sample.notes && tea.inventory.per100g == 66667L && tea.inventory.remainingMg == 50125L)
                     check(manager.restoreSafetyBackup() is BackupResult.Imported)
@@ -187,6 +194,9 @@ class PrivateRestoreTest {
                 val backups = entry.backups()
                 val status = backups.settings.first()
                 check(status.connected)
+                val purchases = backups.purchases()
+                check(purchases.all { it.title.isNotBlank() })
+                report("private_inbox=ok rows=" + purchases.size)
                 val versions = backups.history()
                 check(versions.isNotEmpty())
                 val manager = BackupManager(isolated, scratch.teaDao(), AndroidPhotoStore(isolated))

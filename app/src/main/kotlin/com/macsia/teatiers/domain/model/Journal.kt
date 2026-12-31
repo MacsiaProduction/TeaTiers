@@ -97,5 +97,10 @@ fun brewSeconds(recipe: String): Int? {
 fun Tea.newPack(stock: Inventory): Tea = Tea(
     id = java.util.UUID.randomUUID().toString(), type = type, nameRu = nameRu, nameZh = nameZh,
     nameEn = nameEn, pinyin = pinyin, vendor = vendor, product = product, origin = origin,
-    catalogTeaId = catalogTeaId, inventory = stock, notes = labelRecipe(),
+    firstPackId = firstPackId ?: id, catalogTeaId = catalogTeaId, inventory = stock, notes = labelRecipe(),
 )
+
+/** Only explicit repurchases share a history. Same names can be unrelated blends. */
+fun Tea.packHistory(collection: List<Tea>): List<Tea> = collection
+    .filter { (it.firstPackId ?: it.id) == (firstPackId ?: id) }
+    .sortedByDescending { it.createdAtEpochMs }

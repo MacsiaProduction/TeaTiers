@@ -453,6 +453,8 @@ class TeaBoardRepository @Inject constructor(
         return DeletedTea(sample.tea, sample.flavors, sample.purchases, placements, sample.photos, sample.tastings)
     }
 
+    suspend fun setReorder(id: String, enabled: Boolean) = dao.setReorder(id, enabled)
+
     suspend fun updateStock(id: String, stock: Inventory) {
         check(dao.updateStock(id, stock.status?.name, stock.initialMg, stock.remainingMg, stock.paidKopecks) == 1)
     }

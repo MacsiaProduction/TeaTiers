@@ -37,6 +37,11 @@ data class ScannedCard(
     val variety: String = "",
     val suggestedOrigin: String = "",
 ) {
+    fun withoutUncertainWeight(): ScannedCard =
+        if ((checkWeight && weight.isNotBlank()) || ScanField.WEIGHT in conflicts) {
+            copy(weight = "", checkWeight = false, conflicts = conflicts - ScanField.WEIGHT)
+        } else this
+
     val ready get() = name.isNotBlank() && (!checkWeight || weight.isBlank()) && conflicts.isEmpty()
 
     fun value(field: ScanField): String = when (field) {

@@ -320,6 +320,17 @@ class Handler(BaseHTTPRequestHandler):
                 saved = vault.save(token, self.rfile, length, sha, expected)
                 return self.respond(201, json.dumps(metadata(saved)).encode(), sha=sha)
             if action == ("GET", BASE + "latest"):
+                if query == "ozon" and owner == "owner":
+                    inbox = vault.root / "ozon.json"
+                    if not inbox.exists():
+                        return self.respond(200, b"[]")
+                    if inbox.is_symlink() or not inbox.is_file():
+                        return self.respond(503)
+                    with inbox.open("rb") as source:
+                        data = source.read(65537)
+                    if len(data) > 65536 or not isinstance(json.loads(data), list):
+                        return self.respond(503)
+                    return self.respond(200, data)
                 versions = vault.versions(owner)
                 if query == "history":
                     return self.respond(200, json.dumps([metadata(v) for v in versions]).encode())

@@ -1,5 +1,6 @@
 package com.macsia.teatiers.data.backup
 
+import com.macsia.teatiers.domain.model.OzonProduct
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.macsia.teatiers.BuildConfig
@@ -104,6 +105,17 @@ class BackupRemote internal constructor(client: OkHttpClient, private val baseUr
     }
 
     private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    fun purchases(token: String): List<OzonProduct> {
+        val req = request("latest", token).header("Accept-Encoding", "identity").build()
+        val url = req.url.newBuilder().addQueryParameter("ozon", null).build()
+        return call(req.newBuilder().url(url).build()) {
+            check(it.body.contentLength() in 2..65536)
+            json.decodeFromString<List<OzonProduct>>(it.body.string()).also { list ->
+                require(list.size <= 200 && list.all { row -> row.title.isNotBlank() && row.shortCode == null })
+            }
+        }
+    }
 
     fun history(token: String): List<SnapshotInfo> {
         val req = request("latest", token).build()
